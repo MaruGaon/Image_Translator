@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Image Translator</string>
+    <string name="select_region">영역 선택</string>
+    <string name="stop_capture">종료</string>
+    <string name="language_packs">언어 팩</string>
+    <string name="base_languages">기본 인식 언어는 한글, 영어, 일본어입니다.</string>
+    <string name="pack_download_hint">추가 언어의 인식·번역 모델을 받으려면 인터넷과 Google Play 서비스가 필요합니다.</string>
+    <string name="pack_chinese">중국어</string>
+    <string name="pack_hindi">힌디어</string>
+    <string name="pack_download">다운로드</string>
+    <string name="pack_downloading">다운로드 중…</string>
+    <string name="pack_installed">설치됨</string>
+    <string name="pack_retry">실패 · 다시 시도</string>
+    <string name="drag_hint">계속 번역할 영역을 드래그하세요.</string>
+    <string name="live_translation">실시간 번역</string>
+    <string name="live_translating">번역 준비 중…</string>
+    <string name="live_incomplete">일부 처리 실패</string>
+    <string name="reselect_region">다시 선택</string>
+    <string name="stop_live_translation">중지</string>
+    <string name="capture_channel">화면 인식</string>
+    <string name="capture_running">화면 인식 도구 실행 중</string>
+    <string name="overlay_permission_needed">설정에서 Image Translator의 다른 앱 위에 표시 권한을 허용해 주세요.</string>
+    <string name="capture_start_failed">화면 인식을 시작하지 못했습니다. 앱을 다시 열어 주세요.</string>
+    <string name="screen_changed">화면 크기나 방향이 바뀌었습니다. 영역을 다시 선택해 주세요.</string>
+    <string name="capture_already_running">화면 인식이 이미 실행 중입니다.</string>
+</resources>
