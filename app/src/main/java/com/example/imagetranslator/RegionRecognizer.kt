@@ -14,10 +14,16 @@ import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import dagger.hilt.android.scopes.ServiceScoped
 import javax.inject.Inject
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-internal data class RecognizedLine(val text: String, val bounds: Rect?, val languageTag: String)
+internal data class RecognizedLine(
+    val text: String,
+    val bounds: Rect?,
+    val languageTag: String,
+    val vertical: Boolean = false
+)
 
 @ServiceScoped
 internal class RegionRecognizer @Inject constructor() {
@@ -43,7 +49,10 @@ internal class RegionRecognizer @Inject constructor() {
             }
             val lines = mergeLines(text.flatMap { (script, task) ->
                 if (task.isSuccessful) {
-                    task.result.textBlocks.flatMap { block -> block.lines.mapNotNull { candidate(it, script, scale) } }
+                    val candidates = task.result.textBlocks.flatMap { block ->
+                        block.lines.mapNotNull { candidate(it, script, scale) }
+                    }
+                    if (script == OcrScript.JAPANESE) mergeJapaneseColumns(candidates) else candidates
                 } else {
                     emptyList()
                 }
@@ -72,7 +81,7 @@ internal class RegionRecognizer @Inject constructor() {
         TextRecognition.getClient(options)
     }
 
-    private fun candidate(line: Text.Line, script: OcrScript, scale: Int): Candidate? {
+    private fun candidate(line: Text.Line, script: OcrScript, scale: Int): OcrCandidate? {
         if (line.text.isBlank()) return null
         val letters = line.text.filter(Char::isLetter)
         val matchedCount = letters.count { script.matches(it) }
@@ -108,20 +117,52 @@ internal class RegionRecognizer @Inject constructor() {
             isPredominantlyNative -> 0.3f
             else -> 0.1f
         }
-        return Candidate(
-            RecognizedLine(line.text, bounds.takeUnless { it.isEmpty }, language),
+        val vertical = script == OcrScript.JAPANESE && language == script.languageTag && !bounds.isEmpty &&
+            line.text.count { !it.isWhitespace() } > 1 &&
+            (bounds.height() > bounds.width() * 1.4f ||
+                (bounds.height() > bounds.width() && abs(line.angle) in 60f..120f))
+        val text = if (vertical) verticalText(line) else line.text
+        return OcrCandidate(
+            RecognizedLine(text, bounds.takeUnless { it.isEmpty }, language, vertical),
             line.confidence + scriptBonus
         )
     }
 
-    private fun mergeLines(candidates: List<Candidate>): List<RecognizedLine> {
+    private fun verticalText(line: Text.Line): String {
+        val symbols = line.elements.flatMap { it.symbols }
+        val positioned = symbols.mapNotNull { symbol -> symbol.boundingBox?.let { symbol.text to it } }
+        if (positioned.size < 2 || positioned.size != symbols.size ||
+            positioned.joinToString("") { it.first }.filterNot(Char::isWhitespace) !=
+            line.text.filterNot(Char::isWhitespace)
+        ) return line.text
+
+        val byHeight = positioned.sortedBy { it.second.exactCenterY() }
+        // Characters sharing one row can be an embedded horizontal number.
+        val rows = mutableListOf<MutableList<Pair<String, Rect>>>()
+        for (glyph in byHeight) {
+            val row = rows.lastOrNull()
+            val first = row?.first()?.second
+            if (row != null && first != null && glyph.second.exactCenterY() - first.exactCenterY() <
+                min(glyph.second.height(), first.height()) * 0.5f
+            ) {
+                row.add(glyph)
+            } else {
+                rows.add(mutableListOf(glyph))
+            }
+        }
+        return rows.joinToString("") { row -> row.sortedBy { it.second.left }.joinToString("") { it.first } }
+    }
+
+    private fun mergeLines(candidates: List<OcrCandidate>): List<RecognizedLine> {
         val kept = mutableListOf<RecognizedLine>()
-        // Multiple OCR models can read the same pixels. Keep the best candidate for each line.
-        for (candidate in candidates.sortedByDescending { it.score }) {
+        // Preserve reconstructed columns before other OCR scripts can discard their fragments.
+        val ordered = candidates.sortedWith(compareByDescending<OcrCandidate> { it.line.vertical }
+            .thenByDescending { it.score })
+        for (candidate in ordered) {
             val line = candidate.line
             if (kept.none { overlaps(it, line) }) kept.add(line)
         }
-        return kept.sortedWith(compareBy({ it.bounds?.top ?: Int.MAX_VALUE }, { it.bounds?.left ?: 0 }))
+        return orderJapaneseText(kept)
     }
 
     private fun overlaps(first: RecognizedLine, second: RecognizedLine): Boolean {
@@ -129,13 +170,18 @@ internal class RegionRecognizer @Inject constructor() {
         val b = second.bounds
         if (a == null || b == null) return first.text == second.text
         val intersection = Rect(a)
-        return intersection.intersect(b) &&
-            intersection.width() >= 0.65f * min(a.width(), b.width()) &&
+        if (!intersection.intersect(b)) return false
+        if (first.vertical != second.vertical) {
+            val covering = if (first.vertical) b else a
+            return intersection.width() >= 0.65f * covering.width() &&
+                intersection.height() >= 0.65f * covering.height()
+        }
+        return intersection.width() >= 0.65f * min(a.width(), b.width()) &&
             intersection.height() >= 0.65f * min(a.height(), b.height())
     }
-
-    private data class Candidate(val line: RecognizedLine, val score: Float)
 }
+
+internal data class OcrCandidate(val line: RecognizedLine, val score: Float)
 
 internal enum class OcrScript(val languageTag: String) {
     KOREAN("ko"), JAPANESE("ja"), CHINESE("zh"), DEVANAGARI("hi");
@@ -151,8 +197,8 @@ internal enum class OcrScript(val languageTag: String) {
 
 private fun isKana(character: Char): Boolean =
     character in '\u3041'..'\u3096' || character in '\u30a1'..'\u30fa' ||
-        character in '\uff66'..'\uff9d'
+        character in '\uff66'..'\uff9d' || character in "ーゝゞヽヾ"
 
 private fun isHan(character: Char): Boolean =
     character in '\u3400'..'\u4dbf' || character in '\u4e00'..'\u9fff' ||
-        character in '\uf900'..'\ufaff'
+        character in '\uf900'..'\ufaff' || character == '々'

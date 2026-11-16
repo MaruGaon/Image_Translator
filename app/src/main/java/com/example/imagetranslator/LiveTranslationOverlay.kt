@@ -2,7 +2,10 @@ package com.example.imagetranslator
 
 import android.graphics.Bitmap
 import android.graphics.Color as PixelColor
+import android.graphics.Paint
 import android.graphics.Rect
+import android.icu.text.BreakIterator
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
@@ -19,8 +22,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import java.util.Locale
 
 internal data class LiveLabel(
     val bounds: Rect,
@@ -52,14 +60,14 @@ internal fun buildLiveLabels(
         val bounds = Rect(line.source.bounds ?: return@mapNotNull null)
         if (!bounds.intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
 
-        val vertical = bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1
+        val vertical = line.source.vertical ||
+            (bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1)
         val fontHeight = if (vertical) bounds.width() else bounds.height()
         val padding = (fontHeight / 4).coerceIn(4, 16)
+        val sidePadding = if (vertical) min(padding, 2) else padding
         val patch = Rect(bounds).apply {
-            inset(-padding, -padding)
-            if (vertical && width() < minHeightPx) {
-                inset(-((minHeightPx - width() + 1) / 2), 0)
-            } else if (!vertical && height() < minHeightPx) {
+            inset(-sidePadding, -padding)
+            if (!vertical && height() < minHeightPx) {
                 inset(0, -((minHeightPx - height() + 1) / 2))
             }
             if (!intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
@@ -87,7 +95,7 @@ internal fun buildLiveLabels(
                     min(x - patch.left, patch.right - 1 - x),
                     min(y - patch.top, patch.bottom - 1 - y)
                 )
-                val alpha = (255f * ((edgeDistance + 1f) / max(padding, 2)).coerceAtMost(1f)).roundToInt()
+                val alpha = (255f * ((edgeDistance + 1f) / max(sidePadding, 2)).coerceAtMost(1f)).roundToInt()
                 pixels[row * sampleWidth + column] = (background and 0x00ffffff) or (alpha shl 24)
             }
         }
@@ -135,11 +143,6 @@ internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
         for (label in labels) {
             val bounds = label.bounds
             val backdrop = remember(label.backdrop) { label.backdrop.asImageBitmap() }
-            val fontLimit = with(density) { (label.fontHeightPx * 0.85f).toSp().value.coerceAtLeast(8f).sp }
-            val text = remember(label.text, label.vertical) {
-                if (label.vertical) label.text.filterNot(Char::isWhitespace).map(Char::toString).joinToString("\n")
-                else label.text
-            }
             Box(
                 Modifier.absoluteOffset { IntOffset(bounds.left, bounds.top) }
                     .size(with(density) { bounds.width().toDp() }, with(density) { bounds.height().toDp() })
@@ -147,22 +150,70 @@ internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
                 contentAlignment = Alignment.Center
             ) {
                 Image(backdrop, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                BasicText(
-                    text = text,
-                    style = TextStyle(
-                        color = Color(label.ink),
-                        textAlign = TextAlign.Center,
-                        shadow = Shadow(
-                            color = if (PixelColor.luminance(label.ink) > 0.5f) Color.Black.copy(alpha = 0.4f)
-                            else Color.White.copy(alpha = 0.35f),
-                            blurRadius = 2f
-                        )
-                    ),
-                    autoSize = TextAutoSize.StepBased(6.sp, fontLimit, 0.25.sp),
-                    maxLines = if (label.vertical) Int.MAX_VALUE else 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (label.vertical) {
+                    VerticalTranslation(label)
+                } else {
+                    val fontLimit = with(density) { (label.fontHeightPx * 0.85f).toSp().value.coerceAtLeast(8f).sp }
+                    BasicText(
+                        text = label.text,
+                        style = TextStyle(
+                            color = Color(label.ink),
+                            textAlign = TextAlign.Center,
+                            shadow = Shadow(
+                                color = if (PixelColor.luminance(label.ink) > 0.5f) Color.Black.copy(alpha = 0.4f)
+                                else Color.White.copy(alpha = 0.35f),
+                                blurRadius = 2f
+                            )
+                        ),
+                        autoSize = TextAutoSize.StepBased(6.sp, fontLimit, 0.25.sp),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerticalTranslation(label: LiveLabel) {
+    val glyphs = remember(label.text) {
+        val text = label.text.trim().replace(Regex("\\s+"), " ")
+        val iterator = BreakIterator.getCharacterInstance(Locale.KOREAN).apply { setText(text) }
+        buildList {
+            var start = iterator.first()
+            var end = iterator.next()
+            while (end != BreakIterator.DONE) {
+                add(text.substring(start, end))
+                start = end
+                end = iterator.next()
+            }
+        }
+    }
+    val paint = remember(label.ink) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = label.ink } }
+    val inkBounds = remember { Rect() }
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = label.text }) {
+        if (glyphs.isEmpty()) return@Canvas
+
+        val rows = glyphs.sumOf { if (it.isBlank()) 0.35 else 1.0 }.toFloat()
+        val rowHeight = size.height / rows
+        paint.textSize = min(size.width, rowHeight)
+        val widest = glyphs.maxOf { paint.measureText(it) }.coerceAtLeast(1f)
+        paint.textSize *= min(0.85f, size.width * 0.85f / widest)
+
+        drawIntoCanvas { canvas ->
+            var top = 0f
+            for (glyph in glyphs) {
+                if (glyph.isBlank()) {
+                    top += rowHeight * 0.35f
+                    continue
+                }
+                paint.getTextBounds(glyph, 0, glyph.length, inkBounds)
+                val x = size.width / 2f - inkBounds.exactCenterX()
+                val baseline = top + rowHeight / 2f - inkBounds.exactCenterY()
+                canvas.nativeCanvas.drawText(glyph, x, baseline, paint)
+                top += rowHeight
             }
         }
     }
