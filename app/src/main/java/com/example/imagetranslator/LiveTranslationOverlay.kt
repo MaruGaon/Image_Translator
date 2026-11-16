@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
@@ -49,65 +50,110 @@ internal data class LiveLabel(
     val backdrop: Bitmap
 )
 
+private data class LabelRegion(val source: Rect, val bounds: Rect, val text: String, val vertical: Boolean)
+
 internal fun buildLiveLabels(
     frame: Bitmap,
     translated: List<TranslatedLine>,
     densityDpi: Int
 ): List<LiveLabel> {
     val minHeightPx = (14f * (densityDpi / 160f)).roundToInt().coerceAtLeast(1)
-    return translated.mapNotNull { line ->
+    val candidates = translated.mapNotNull { line ->
         val text = line.korean?.takeUnless { it == line.source.text } ?: return@mapNotNull null
         val bounds = Rect(line.source.bounds ?: return@mapNotNull null)
         if (!bounds.intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
 
         val vertical = line.source.vertical ||
             (bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1)
-        val fontHeight = if (vertical) bounds.width() else bounds.height()
+        LabelRegion(bounds, bounds, text, vertical)
+    }
+
+    // Give each label its source area before allowing nearby labels to use padding.
+    val regions = mutableListOf<LabelRegion>()
+    for (candidate in candidates.sortedByDescending { it.bounds.area() }) {
+        val free = fitLabel(candidate.bounds, candidate.source, regions.map { it.bounds }) ?: continue
+        regions.add(candidate.copy(bounds = free))
+    }
+
+    val labels = mutableListOf<LiveLabel>()
+    for ((index, region) in regions.withIndex()) {
+        val bounds = region.bounds
+        val fontHeight = if (region.vertical) bounds.width() else bounds.height()
         val padding = (fontHeight / 4).coerceIn(4, 16)
-        val sidePadding = if (vertical) min(padding, 2) else padding
-        val patch = Rect(bounds).apply {
+        val sidePadding = if (region.vertical) min(padding, 2) else padding
+        val padded = Rect(bounds).apply {
             inset(-sidePadding, -padding)
-            if (!vertical && height() < minHeightPx) {
+            if (!region.vertical && height() < minHeightPx) {
                 inset(0, -((minHeightPx - height() + 1) / 2))
             }
-            if (!intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
+            intersect(0, 0, frame.width, frame.height)
         }
-        val sampleWidth = min(patch.width(), 40)
-        val sampleHeight = min(patch.height(), 24)
-        val pixels = IntArray(sampleWidth * sampleHeight)
-        var ink = PixelColor.WHITE
-        var contrast = 0f
-        // Blend pixels on opposite sides of the text to cover it without a solid caption box.
-        for (row in 0 until sampleHeight) {
-            for (column in 0 until sampleWidth) {
-                val x = patch.left + (column + 0.5f).times(patch.width() / sampleWidth.toFloat()).toInt()
-                val y = patch.top + (row + 0.5f).times(patch.height() / sampleHeight.toFloat()).toInt()
-                val background = nearbyColor(frame, bounds, x, y, vertical)
-                if (bounds.contains(x, y)) {
-                    val source = frame[x, y]
-                    val difference = abs(PixelColor.luminance(source) - PixelColor.luminance(background))
-                    if (difference > contrast) {
-                        ink = source
-                        contrast = difference
-                    }
-                }
-                val edgeDistance = min(
-                    min(x - patch.left, patch.right - 1 - x),
-                    min(y - patch.top, patch.bottom - 1 - y)
-                )
-                val alpha = (255f * ((edgeDistance + 1f) / max(sidePadding, 2)).coerceAtMost(1f)).roundToInt()
-                pixels[row * sampleWidth + column] = (background and 0x00ffffff) or (alpha shl 24)
-            }
-        }
-        if (contrast < 0.25f) {
-            val center = pixels[(sampleHeight / 2) * sampleWidth + sampleWidth / 2]
-            ink = if (PixelColor.luminance(center) > 0.45f) PixelColor.BLACK else PixelColor.WHITE
-        }
-        LiveLabel(
-            patch, text, vertical, max(fontHeight, minHeightPx), ink,
-            Bitmap.createBitmap(pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
-        )
+        val occupied = labels.map { it.bounds } + regions.subList(index + 1, regions.size).map { it.bounds }
+        val patch = fitLabel(padded, bounds, occupied) ?: bounds
+        labels.add(buildLiveLabel(frame, region, patch, sidePadding, max(fontHeight, minHeightPx)))
     }
+    return labels
+}
+
+private fun fitLabel(desired: Rect, source: Rect, occupied: List<Rect>): Rect? {
+    var free = desired
+    for (blocker in occupied) {
+        val overlap = Rect(free)
+        if (!overlap.intersect(blocker)) continue
+        free = listOf(
+            Rect(free.left, free.top, overlap.left, free.bottom),
+            Rect(overlap.right, free.top, free.right, free.bottom),
+            Rect(free.left, free.top, free.right, overlap.top),
+            Rect(free.left, overlap.bottom, free.right, free.bottom)
+        ).filterNot { it.isEmpty }
+            .maxWithOrNull(compareBy<Rect> { part ->
+                Rect(part).let { if (it.intersect(source)) it.area() else 0 }
+            }.thenBy { it.area() })
+            ?: return null
+    }
+    return free
+}
+
+private fun Rect.area(): Int = width() * height()
+
+private fun buildLiveLabel(frame: Bitmap, region: LabelRegion, patch: Rect, padding: Int, fontHeight: Int): LiveLabel {
+    val bounds = region.source
+    val vertical = region.vertical
+    val sampleWidth = min(patch.width(), 40)
+    val sampleHeight = min(patch.height(), 24)
+    val pixels = IntArray(sampleWidth * sampleHeight)
+    var ink = PixelColor.WHITE
+    var contrast = 0f
+    // Blend pixels on opposite sides of the text to cover it without a solid caption box.
+    for (row in 0 until sampleHeight) {
+        for (column in 0 until sampleWidth) {
+            val x = patch.left + (column + 0.5f).times(patch.width() / sampleWidth.toFloat()).toInt()
+            val y = patch.top + (row + 0.5f).times(patch.height() / sampleHeight.toFloat()).toInt()
+            val background = nearbyColor(frame, bounds, x, y, vertical)
+            if (bounds.contains(x, y)) {
+                val source = frame[x, y]
+                val difference = abs(PixelColor.luminance(source) - PixelColor.luminance(background))
+                if (difference > contrast) {
+                    ink = source
+                    contrast = difference
+                }
+            }
+            val edgeDistance = min(
+                min(x - patch.left, patch.right - 1 - x),
+                min(y - patch.top, patch.bottom - 1 - y)
+            )
+            val alpha = (255f * ((edgeDistance + 1f) / max(padding, 2)).coerceAtMost(1f)).roundToInt()
+            pixels[row * sampleWidth + column] = (background and 0x00ffffff) or (alpha shl 24)
+        }
+    }
+    if (contrast < 0.25f) {
+        val center = pixels[(sampleHeight / 2) * sampleWidth + sampleWidth / 2]
+        ink = if (PixelColor.luminance(center) > 0.45f) PixelColor.BLACK else PixelColor.WHITE
+    }
+    return LiveLabel(
+        patch, region.text, vertical, fontHeight, ink,
+        Bitmap.createBitmap(pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
+    )
 }
 
 private fun nearbyColor(frame: Bitmap, bounds: Rect, x: Int, y: Int, vertical: Boolean): Int {
@@ -153,7 +199,9 @@ internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
                 if (label.vertical) {
                     VerticalTranslation(label)
                 } else {
-                    val fontLimit = with(density) { (label.fontHeightPx * 0.85f).toSp().value.coerceAtLeast(8f).sp }
+                    val fontLimit = with(density) {
+                        (min(label.fontHeightPx, bounds.height()) * 0.85f).toSp().value.coerceAtLeast(1f).sp
+                    }
                     BasicText(
                         text = label.text,
                         style = TextStyle(
@@ -165,7 +213,7 @@ internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
                                 blurRadius = 2f
                             )
                         ),
-                        autoSize = TextAutoSize.StepBased(6.sp, fontLimit, 0.25.sp),
+                        autoSize = TextAutoSize.StepBased(min(6f, fontLimit.value / 2f).sp, fontLimit, 0.25.sp),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -199,22 +247,28 @@ private fun VerticalTranslation(label: LiveLabel) {
         val rows = glyphs.sumOf { if (it.isBlank()) 0.35 else 1.0 }.toFloat()
         val rowHeight = size.height / rows
         paint.textSize = min(size.width, rowHeight)
-        val widest = glyphs.maxOf { paint.measureText(it) }.coerceAtLeast(1f)
-        paint.textSize *= min(0.85f, size.width * 0.85f / widest)
+        var widest = 1f
+        var tallest = 1f
+        for (glyph in glyphs) {
+            paint.getTextBounds(glyph, 0, glyph.length, inkBounds)
+            widest = max(widest, inkBounds.width().toFloat())
+            tallest = max(tallest, inkBounds.height().toFloat())
+        }
+        paint.textSize *= minOf(0.85f, size.width * 0.85f / widest, rowHeight * 0.85f / tallest)
 
-        drawIntoCanvas { canvas ->
-            var top = 0f
-            for (glyph in glyphs) {
-                if (glyph.isBlank()) {
-                    top += rowHeight * 0.35f
-                    continue
-                }
-                paint.getTextBounds(glyph, 0, glyph.length, inkBounds)
-                val x = size.width / 2f - inkBounds.exactCenterX()
-                val baseline = top + rowHeight / 2f - inkBounds.exactCenterY()
-                canvas.nativeCanvas.drawText(glyph, x, baseline, paint)
-                top += rowHeight
+        var top = 0f
+        for (glyph in glyphs) {
+            if (glyph.isBlank()) {
+                top += rowHeight * 0.35f
+                continue
             }
+            paint.getTextBounds(glyph, 0, glyph.length, inkBounds)
+            val x = size.width / 2f - inkBounds.exactCenterX()
+            val baseline = top + rowHeight / 2f - inkBounds.exactCenterY()
+            clipRect(top = top, bottom = top + rowHeight) {
+                drawIntoCanvas { it.nativeCanvas.drawText(glyph, x, baseline, paint) }
+            }
+            top += rowHeight
         }
     }
 }
