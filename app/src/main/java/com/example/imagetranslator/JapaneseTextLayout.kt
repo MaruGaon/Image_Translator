@@ -5,6 +5,10 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/**
+ * 일본어 OCR 결과가 세로 한 열을 여러 짧은 조각(심지어 1글자 단위)으로 쪼개 반환하는 경우,
+ * 같은 X 중심선 위에 세로로 이어지는 조각들을 하나의 세로쓰기 열(`vertical = true`)로 병합합니다.
+ */
 internal fun mergeJapaneseColumns(candidates: List<OcrCandidate>): List<OcrCandidate> {
     val (fragments, otherLines) = candidates.partition { (line) ->
         val bounds = line.bounds
@@ -46,6 +50,11 @@ internal fun mergeJapaneseColumns(candidates: List<OcrCandidate>): List<OcrCandi
     return combined
 }
 
+/**
+ * 인식된 텍스트 줄들을 읽기 순서대로 정렬합니다.
+ * - 가로쓰기 줄은 위→아래, 좌→우 순서로 배치합니다.
+ * - 세로 높이가 겹치는 일본어 세로쓰기 열들은 일본어 읽기 방향인 우→좌(`centerX` 내림차순)로 묶어 정렬합니다.
+ */
 internal fun orderJapaneseText(lines: List<RecognizedLine>): List<RecognizedLine> {
     val readingOrder = lines
         .sortedWith(compareBy({ it.bounds?.top ?: Int.MAX_VALUE }, { it.bounds?.left ?: 0 }))
@@ -68,6 +77,10 @@ internal fun orderJapaneseText(lines: List<RecognizedLine>): List<RecognizedLine
     }
 }
 
+/**
+ * 두 번째 사각형(`next`)이 첫 번째/직전 조각(`first`, `previous`)과 같은 세로 열의 연속인지 판정합니다.
+ * 폭 비율(55% 이상), X 중심 편차(40% 이내), 세로 간격(-0.3배 ~ 1.2배)을 검사합니다.
+ */
 private fun continuesColumn(first: Rect, previous: Rect, next: Rect): Boolean {
     val width = max(previous.width(), next.width())
     val narrowWidth = min(previous.width(), next.width())
@@ -80,4 +93,5 @@ private fun continuesColumn(first: Rect, previous: Rect, next: Rect): Boolean {
         gap >= -narrowWidth * 0.3f && gap <= width * 1.2f
 }
 
+/** 세로 열 병합 과정에서 후보와 영역 사각형을 함께 다루기 위한 내부 래퍼. */
 private data class Fragment(val candidate: OcrCandidate, val bounds: Rect)

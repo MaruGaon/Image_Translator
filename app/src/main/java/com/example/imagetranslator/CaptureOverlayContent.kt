@@ -40,6 +40,9 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * 서비스 상태(`CaptureState`)에 따라 적절한 Compose 오버레이 UI를 분기해 렌더링하는 루트 컴포저블.
+ */
 @Composable
 internal fun CaptureOverlayContent(state: CaptureState, onIntent: (CaptureIntent) -> Unit) {
     MaterialTheme {
@@ -56,6 +59,9 @@ internal fun CaptureOverlayContent(state: CaptureState, onIntent: (CaptureIntent
     }
 }
 
+/**
+ * 기본 지원 언어 안내 및 추가 언어 팩(중국어·힌디어) 다운로드 상태를 표시하는 패널 UI.
+ */
 @Composable
 private fun LanguagePackPanel(
     state: CaptureState.LanguagePacks,
@@ -98,10 +104,20 @@ private fun LanguagePackPanel(
     }
 }
 
+/**
+ * 전체 화면 반투명 딤(Dim) 위에서 사용자가 드래그로 번역 영역을 지정할 수 있게 하는 UI.
+ *
+ * 드래그 종료 시 최소 크기(`12.dp`) 이상이면 뷰 좌표를 화면 절대 좌표(`localToScreen`)로 변환해
+ * `CaptureIntent.SubmitRegion`으로 전달합니다.
+ */
 @Composable
 private fun RegionSelection(onIntent: (CaptureIntent) -> Unit) {
+    /** 로컬 드래그 좌표를 화면 절대 좌표로 변환하기 위해 보관하는 레이아웃 좌표 참조. */
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    /** 사용자가 현재 드래그 중인 선택 사각형 영역 (드래그 중이 아니면 `null`). */
     var selection by remember { mutableStateOf<DrawRect?>(null) }
+
     Box(Modifier.fillMaxSize()) {
         Canvas(
             Modifier.fillMaxSize()
@@ -146,6 +162,7 @@ private fun RegionSelection(onIntent: (CaptureIntent) -> Unit) {
             if (region == null) {
                 drawRect(shade)
             } else {
+                // 선택 영역 안쪽은 투명하게 비워 두고 바깥쪽만 어둡게 칠합니다.
                 clipRect(region.left, region.top, region.right, region.bottom, ClipOp.Difference) {
                     drawRect(shade)
                 }
@@ -168,6 +185,10 @@ private fun RegionSelection(onIntent: (CaptureIntent) -> Unit) {
     }
 }
 
+/**
+ * 실시간 번역 실행 중에 현재 상태(실시간 번역/번역 준비 중/일부 실패)와
+ * '다시 선택', '중지' 버튼을 표시하는 플로팅 컨트롤 바 UI.
+ */
 @Composable
 private fun LiveControls(status: LiveStatus, onIntent: (CaptureIntent) -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium) {
@@ -188,6 +209,7 @@ private fun LiveControls(status: LiveStatus, onIntent: (CaptureIntent) -> Unit) 
     }
 }
 
+/** 문자열 리소스 ID를 라벨로 사용하는 공통 Material3 액션 버튼. */
 @Composable
 private fun ActionButton(label: Int, onClick: () -> Unit) {
     Button(onClick) { Text(stringResource(label)) }

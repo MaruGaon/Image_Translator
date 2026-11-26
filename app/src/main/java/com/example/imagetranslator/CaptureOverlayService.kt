@@ -25,20 +25,45 @@ import androidx.core.content.IntentCompat
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
+/**
+ * 화면 캡처(`MediaProjection`)와 오버레이 UI(`CaptureOverlay`)를 유지하는 핵심 포그라운드 서비스.
+ *
+ * 사용자 조작(`CaptureIntent`)을 받아 상태(`CaptureState`)를 전환하고,
+ * 선택 영역에 대한 실시간 번역 세션(`LiveTranslationSession`) 및 추가 언어 팩을 관리합니다.
+ */
 @AndroidEntryPoint
 class CaptureOverlayService : Service() {
+    /** ML Kit OCR 텍스트 인식기 (Hilt 주입). */
     @Inject internal lateinit var recognizer: RegionRecognizer
+
+    /** ML Kit 언어 감지 및 한국어 번역기 (Hilt 주입). */
     @Inject internal lateinit var translator: RegionTranslator
+
+    /** 중국어·힌디어 선택적 OCR/번역 모델 설치 관리자 (Hilt 주입). */
     @Inject internal lateinit var languagePacks: LanguagePackManager
 
+    /** UI 업데이트 및 주기적 캡처 스케줄링에 사용하는 메인 스레드 핸들러. */
     private val handler = Handler(Looper.getMainLooper())
+
+    /** WindowManager에 Compose 오버레이 창을 추가·제거하는 컨트롤러. */
     private var overlay: CaptureOverlay? = null
+
+    /** 시스템으로부터 발급받은 화면 캡처 세션 객체. */
     private var projection: MediaProjection? = null
+
+    /** 지정된 사각형 영역만 비트맵으로 잘라 캡처하는 헬퍼. */
     private var capture: SelectedRegionCapture? = null
+
+    /** 실시간 번역 루프를 실행하는 현재 활성 세션. */
     private var liveSession: LiveTranslationSession? = null
+
+    /** 서비스의 현재 UI 상태. */
     private var state: CaptureState = CaptureState.Ready
+
+    /** 각 선택적 언어 팩의 설치 상태 맵. */
     private var packStatuses = LanguagePack.entries.associateWith { PackStatus.AVAILABLE }
 
+    /** 시스템 또는 사용자가 화면 공유를 중단했을 때 서비스를 안전 종료하는 콜백. */
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             stopSelf()
@@ -47,6 +72,12 @@ class CaptureOverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * 서비스 시작 진입점.
+     * - `ACTION_STOP` 수신 시 서비스를 종료합니다.
+     * - 포그라운드 알림을 띄우고 `MediaProjection`, `CaptureOverlay`, `SelectedRegionCapture`를 초기화한 뒤
+     *   기존에 설치된 추가 언어 팩 상태를 복원합니다.
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
@@ -88,6 +119,10 @@ class CaptureOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * 화면 회전·해상도 변경 시 영역 선택 중이면 대기 상태로 되돌리고,
+     * 언어 팩 패널이 열려 있으면 새 화면 크기에 맞춰 다시 렌더링합니다.
+     */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         when (state) {
@@ -97,6 +132,10 @@ class CaptureOverlayService : Service() {
         }
     }
 
+    /**
+     * 서비스 종료 시 실시간 세션, 예약 콜백, 오버레이 창, 가상 디스플레이,
+     * MediaProjection 및 ML Kit 클라이언트를 모두 해제합니다.
+     */
     override fun onDestroy() {
         isRunning = false
         stopLiveTranslation()
@@ -112,6 +151,9 @@ class CaptureOverlayService : Service() {
         super.onDestroy()
     }
 
+    /**
+     * 오버레이 UI에서 전달된 사용자 의도(`CaptureIntent`)를 현재 상태에 따라 처리합니다.
+     */
     private fun dispatch(intent: CaptureIntent) {
         val current = state
         when (intent) {
@@ -148,6 +190,10 @@ class CaptureOverlayService : Service() {
         }
     }
 
+    /**
+     * 사용자가 드래그한 영역(`selection`)을 화면 경계로 보정한 뒤
+     * `LiveTranslationSession`을 생성해 실시간 번역 루프를 시작합니다.
+     */
     private fun startLiveTranslation(screen: ScreenGeometry, selection: Rect) {
         val windows = overlay ?: return
         val source = capture ?: return
@@ -172,11 +218,13 @@ class CaptureOverlayService : Service() {
         ).also { it.start() }
     }
 
+    /** 현재 실행 중인 실시간 번역 세션을 정리하고 참조를 비웁니다. */
     private fun stopLiveTranslation() {
         liveSession?.close()
         liveSession = null
     }
 
+    /** 특정 언어 팩의 상태를 갱신하고, 언어 팩 패널이 열려 있으면 즉시 UI에 반영합니다. */
     private fun updatePack(pack: LanguagePack, status: PackStatus) {
         packStatuses = packStatuses + (pack to status)
         if (state is CaptureState.LanguagePacks) {
@@ -184,12 +232,14 @@ class CaptureOverlayService : Service() {
         }
     }
 
+    /** 실시간 번역 도중 화면 크기나 방향이 바뀌었을 때 세션을 중지하고 안내 토스트를 띄웁니다. */
     private fun screenChanged() {
         stopLiveTranslation()
         Toast.makeText(this, R.string.screen_changed, Toast.LENGTH_SHORT).show()
         transitionTo(CaptureState.Ready)
     }
 
+    /** 서비스 상태를 변경하고 오버레이에 렌더링합니다. 오버레이 권한이 해제된 경우 서비스를 종료합니다. */
     private fun transitionTo(next: CaptureState) {
         state = next
         try {
@@ -201,6 +251,7 @@ class CaptureOverlayService : Service() {
         }
     }
 
+    /** 포그라운드 서비스 유지를 위한 상단 알림(종료 버튼 포함)을 생성합니다. */
     private fun buildNotification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -224,15 +275,26 @@ class CaptureOverlayService : Service() {
     }
 
     companion object {
+        /** 포그라운드 서비스 알림 채널 ID. */
         private const val CHANNEL_ID = "screen_capture"
+
+        /** 포그라운드 서비스 알림 고유 ID. */
         private const val NOTIFICATION_ID = 1
+
+        /** 알림창 '종료' 버튼 클릭 시 서비스로 전달되는 인텐트 액션. */
         private const val ACTION_STOP = "com.example.imagetranslator.STOP_CAPTURE"
+
+        /** MediaProjection 결과 코드 인텐트 키. */
         private const val EXTRA_CODE = "resultCode"
+
+        /** MediaProjection 권한 데이터 인텐트 키. */
         private const val EXTRA_DATA = "resultData"
 
+        /** 현재 서비스가 활성 실행 중인지 여부 (`CapturePermissionActivity`에서 중복 실행 방지에 사용). */
         internal var isRunning = false
             private set
 
+        /** `MediaProjection` 승인 결과를 담아 서비스를 시작하기 위한 인텐트를 생성합니다. */
         internal fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
             Intent(context, CaptureOverlayService::class.java)
                 .putExtra(EXTRA_CODE, resultCode)
