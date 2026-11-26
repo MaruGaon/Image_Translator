@@ -158,8 +158,7 @@ internal class RegionRecognizer @Inject constructor() {
         // Preserve reconstructed columns before other OCR scripts can discard their fragments.
         val ordered = candidates.sortedWith(compareByDescending<OcrCandidate> { it.line.vertical }
             .thenByDescending { it.score })
-        for (candidate in ordered) {
-            val line = candidate.line
+        for ((line) in ordered) {
             if (kept.none { overlaps(it, line) }) kept.add(line)
         }
         return orderJapaneseText(kept)
