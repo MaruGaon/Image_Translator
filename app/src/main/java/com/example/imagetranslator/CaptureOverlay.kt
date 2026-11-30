@@ -127,7 +127,7 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
             is CaptureState.Selecting -> layout(MATCH, MATCH, Gravity.TOP or Gravity.START).apply {
                 flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    setFitInsetsTypes(0)
+                    fitInsetsTypes = 0
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     @Suppress("DEPRECATION")
@@ -210,7 +210,7 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                setFitInsetsTypes(0)
+                fitInsetsTypes = 0
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 @Suppress("DEPRECATION")

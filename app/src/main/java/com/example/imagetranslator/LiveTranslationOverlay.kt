@@ -105,7 +105,9 @@ internal fun buildLiveLabels(
             if (!region.vertical && height() < minHeightPx) {
                 inset(0, -((minHeightPx - height() + 1) / 2))
             }
-            intersect(0, 0, frame.width, frame.height)
+            if (!intersect(0, 0, frame.width, frame.height)) {
+                set(bounds)
+            }
         }
         val placedWithGap = labels.map { Rect(it.bounds).apply { inset(-labelGapPx, -labelGapPx) } }
         val occupied = placedWithGap + regions.subList(index + 1, regions.size).map { it.bounds }

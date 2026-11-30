@@ -132,23 +132,20 @@ class CapturePermissionActivity : ComponentActivity() {
     }
 
     /** Android 13 이상에서 알림 권한(`POST_NOTIFICATIONS`)이 허용되었는지 확인합니다. */
-    private fun hasNotificationPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
 
     /**
      * 아직 허용되지 않은 필수 권한을 우선순위(알림 → 오버레이 → 화면 캡처)대로 하나씩 요청합니다.
      */
     private fun requestNextPermission() {
         when {
-            !hasNotificationPermission() -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission() -> {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
             !Settings.canDrawOverlays(this) -> {
                 overlayPermissionLauncher.launch(
