@@ -23,4 +23,16 @@
     <string name="capture_start_failed">화면 인식을 시작하지 못했습니다. 앱을 다시 열어 주세요.</string>
     <string name="screen_changed">화면 크기나 방향이 바뀌었습니다. 영역을 다시 선택해 주세요.</string>
     <string name="capture_already_running">화면 인식이 이미 실행 중입니다.</string>
+    <string name="permission_guide_title">캡쳐 번역 권한 안내</string>
+    <string name="permission_guide_subtitle">캡쳐 번역은 아래 권한들을 필요로 합니다.\n서비스 사용 중 앱에서 요청 시 허용해 주세요.</string>
+    <string name="permission_required_section">필수 접근 권한</string>
+    <string name="permission_overlay_name">다른 앱 위에 표시</string>
+    <string name="permission_overlay_desc">번역된 텍스트와 컨트롤 바를 다른 앱 화면 위에 실시간으로 표시하기 위해 필요합니다.</string>
+    <string name="permission_capture_name">화면 캡처</string>
+    <string name="permission_capture_desc">지정한 화면 영역의 텍스트를 인식(OCR)하고 번역하기 위해 필요합니다.</string>
+    <string name="permission_notification_name">알림</string>
+    <string name="permission_notification_desc">실시간 번역 서비스 실행 상태를 표시하고 알림창에서 빠르게 종료하기 위해 필요합니다.</string>
+    <string name="permission_confirm">확인</string>
+    <string name="permission_denied_title">서비스 이용 알림</string>
+    <string name="permission_denied_message">필수 권한을 허용해야\n서비스 정상 이용이 가능합니다.\n권한 요청 시 반드시 허용해 주세요.</string>
 </resources>
