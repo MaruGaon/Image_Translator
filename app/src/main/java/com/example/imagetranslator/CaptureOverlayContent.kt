@@ -7,13 +7,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,57 +46,10 @@ internal fun CaptureOverlayContent(state: CaptureState, onIntent: (CaptureIntent
         when (state) {
             CaptureState.Ready -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton(R.string.select_region) { onIntent(CaptureIntent.SelectRegion) }
-                ActionButton(R.string.language_packs) { onIntent(CaptureIntent.OpenLanguagePacks) }
                 ActionButton(R.string.stop_capture) { onIntent(CaptureIntent.Stop) }
             }
-            is CaptureState.LanguagePacks -> LanguagePackPanel(state, onIntent)
             is CaptureState.Selecting -> RegionSelection(onIntent)
             is CaptureState.Live -> LiveControls(state.status, onIntent)
-        }
-    }
-}
-
-/**
- * 기본 지원 언어 안내 및 추가 언어 팩(중국어·힌디어) 다운로드 상태를 표시하는 패널 UI.
- */
-@Composable
-private fun LanguagePackPanel(
-    state: CaptureState.LanguagePacks,
-    onIntent: (CaptureIntent) -> Unit
-) {
-    Surface(shape = MaterialTheme.shapes.medium) {
-        Column(Modifier.fillMaxSize().padding(12.dp)) {
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(stringResource(R.string.language_packs), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.base_languages))
-                Text(stringResource(R.string.pack_download_hint))
-                for ((pack, status) in state.statuses) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(stringResource(pack.label), Modifier.weight(1f))
-                        when (status) {
-                            PackStatus.AVAILABLE -> ActionButton(R.string.pack_download) {
-                                onIntent(CaptureIntent.DownloadLanguagePack(pack))
-                            }
-                            PackStatus.DOWNLOADING -> Text(stringResource(R.string.pack_downloading))
-                            PackStatus.INSTALLED -> Text(stringResource(R.string.pack_installed))
-                            PackStatus.FAILED -> ActionButton(R.string.pack_retry) {
-                                onIntent(CaptureIntent.DownloadLanguagePack(pack))
-                            }
-                        }
-                    }
-                }
-            }
-            Button(
-                onClick = { onIntent(CaptureIntent.CloseLanguagePacks) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(stringResource(android.R.string.ok)) }
         }
     }
 }

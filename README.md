@@ -10,8 +10,7 @@
   - `MediaProjection`과 오버레이(`SYSTEM_ALERT_WINDOW`) 포그라운드 서비스를 이용해 다른 앱 화면 위에서 바로 영역을 드래그해 번역합니다.
   - 화면 변경을 주기적으로 감지하여 내용이 바뀔 때만 OCR·번역을 다시 수행합니다.
 - **ML Kit 온디바이스 OCR & 번역**
-  - **기본 인식 언어**: 한국어, 영어(Latin), 일본어 (`text-recognition-korean`, `text-recognition-japanese`)
-  - **추가 언어 팩**: 중국어, 힌디어(Devanagari) 선택 시 `ModuleInstall`을 통해 OCR 모듈과 ML Kit 번역 모델을 기기에 내려받습니다.
+  - **기본 인식 언어**: 한국어, 영어(Latin), 일본어, 중국어 (`text-recognition-korean`, `text-recognition-japanese`, `text-recognition-chinese`)
   - `LanguageIdentification`으로 문장 언어를 감지한 뒤 `mlkit:translate`로 온디바이스 한국어 번역을 수행하며, `LruCache`로 반복 번역을 줄입니다.
 - **오버레이 렌더링 최적화**
   - 원문 주변 배경색을 샘플링·블렌딩해 위화감 없이 원문을 가리고 번역문을 표시합니다.
@@ -26,7 +25,7 @@
 - **UI**: Jetpack Compose (Material 3)
 - **DI**: Hilt (`dagger.hilt.android`)
 - **On-Device ML**:
-  - Google ML Kit Text Recognition (Korean, Japanese, Chinese, Devanagari)
+  - Google ML Kit Text Recognition (Korean, Japanese, Chinese)
   - Google ML Kit Language Identification (`17.0.6`)
   - Google ML Kit On-Device Translation (`17.0.3`)
 - **Android SDK**: `minSdk 24` / `targetSdk 37` / `compileSdk 37`
@@ -54,8 +53,7 @@ app/src/main/java/com/example/imagetranslator/
 ├── RegionRecognizer.kt           # ML Kit OCR 실행 및 줄 병합
 ├── JapaneseTextLayout.kt         # 일본어 세로쓰기 레이아웃 처리
 ├── RegionTranslator.kt           # 언어 감지 및 ML Kit 온디바이스 번역
-├── LiveTranslationOverlay.kt     # 배경 블렌딩, 겹침 방지, 가로/세로 번역문 렌더링
-└── LanguagePackManager.kt        # 중국어/힌디어 선택적 OCR·번역 모델 설치 관리
+└── LiveTranslationOverlay.kt     # 배경 블렌딩, 겹침 방지, 가로/세로 번역문 렌더링
 ```
 
 ---

@@ -39,9 +39,6 @@ class CaptureOverlayService : Service() {
     /** ML Kit 언어 감지 및 한국어 번역기 (Hilt 주입). */
     @Inject internal lateinit var translator: RegionTranslator
 
-    /** 중국어·힌디어 선택적 OCR/번역 모델 설치 관리자 (Hilt 주입). */
-    @Inject internal lateinit var languagePacks: LanguagePackManager
-
     /** UI 업데이트 및 주기적 캡처 스케줄링에 사용하는 메인 스레드 핸들러. */
     private val handler = Handler(Looper.getMainLooper())
 
@@ -59,9 +56,6 @@ class CaptureOverlayService : Service() {
 
     /** 서비스의 현재 UI 상태. */
     private var state: CaptureState = CaptureState.Ready
-
-    /** 각 선택적 언어 팩의 설치 상태 맵. */
-    private var packStatuses = LanguagePack.entries.associateWith { PackStatus.AVAILABLE }
 
     /** 시스템 또는 사용자가 화면 공유를 중단했을 때 서비스를 안전 종료하는 콜백. */
     private val projectionCallback = object : MediaProjection.Callback() {
@@ -109,9 +103,6 @@ class CaptureOverlayService : Service() {
             capture = SelectedRegionCapture(session, windows.screenGeometry(), handler)
             windows.render(state, ::dispatch)
             isRunning = true
-            languagePacks.restore { pack ->
-                if (packStatuses[pack] == PackStatus.AVAILABLE) updatePack(pack, PackStatus.INSTALLED)
-            }
         } catch (_: RuntimeException) {
             Toast.makeText(this, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
             stopSelf()
@@ -125,10 +116,8 @@ class CaptureOverlayService : Service() {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        when (state) {
-            is CaptureState.Selecting -> transitionTo(CaptureState.Ready)
-            is CaptureState.LanguagePacks -> transitionTo(state)
-            else -> Unit
+        if (state is CaptureState.Selecting) {
+            transitionTo(CaptureState.Ready)
         }
     }
 
@@ -144,7 +133,6 @@ class CaptureOverlayService : Service() {
         capture?.close()
         projection?.unregisterCallback(projectionCallback)
         projection?.stop()
-        languagePacks.close()
         recognizer.close()
         translator.close()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -157,21 +145,6 @@ class CaptureOverlayService : Service() {
     private fun dispatch(intent: CaptureIntent) {
         val current = state
         when (intent) {
-            CaptureIntent.OpenLanguagePacks -> if (current == CaptureState.Ready) {
-                transitionTo(CaptureState.LanguagePacks(packStatuses))
-            }
-            CaptureIntent.CloseLanguagePacks -> if (current is CaptureState.LanguagePacks) {
-                transitionTo(CaptureState.Ready)
-            }
-            is CaptureIntent.DownloadLanguagePack -> if (current is CaptureState.LanguagePacks) {
-                val status = packStatuses[intent.pack]
-                if (status == PackStatus.AVAILABLE || status == PackStatus.FAILED) {
-                    updatePack(intent.pack, PackStatus.DOWNLOADING)
-                    languagePacks.download(intent.pack) { installed ->
-                        updatePack(intent.pack, if (installed) PackStatus.INSTALLED else PackStatus.FAILED)
-                    }
-                }
-            }
             CaptureIntent.SelectRegion -> if (current == CaptureState.Ready || current is CaptureState.Live) {
                 stopLiveTranslation()
                 overlay?.let { transitionTo(CaptureState.Selecting(it.screenGeometry())) }
@@ -209,7 +182,6 @@ class CaptureOverlayService : Service() {
         transitionTo(CaptureState.Live(region))
         liveSession = LiveTranslationSession(
             screen, region, source, windows, recognizer, translator, handler,
-            enabledPacks = { packStatuses.filterValues { it == PackStatus.INSTALLED }.keys },
             onUpdate = { labels, status ->
                 val current = state as? CaptureState.Live
                 if (current != null) transitionTo(current.copy(labels = labels, status = status))
@@ -222,14 +194,6 @@ class CaptureOverlayService : Service() {
     private fun stopLiveTranslation() {
         liveSession?.close()
         liveSession = null
-    }
-
-    /** 특정 언어 팩의 상태를 갱신하고, 언어 팩 패널이 열려 있으면 즉시 UI에 반영합니다. */
-    private fun updatePack(pack: LanguagePack, status: PackStatus) {
-        packStatuses = packStatuses + (pack to status)
-        if (state is CaptureState.LanguagePacks) {
-            transitionTo(CaptureState.LanguagePacks(packStatuses))
-        }
     }
 
     /** 실시간 번역 도중 화면 크기나 방향이 바뀌었을 때 세션을 중지하고 안내 토스트를 띄웁니다. */

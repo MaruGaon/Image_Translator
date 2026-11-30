@@ -9,7 +9,6 @@ import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
-import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import dagger.hilt.android.scopes.ServiceScoped
@@ -36,23 +35,20 @@ internal data class RecognizedLine(
 /**
  * Google ML Kit Text Recognition을 사용해 캡처 비트맵에서 다국어 텍스트를 인식하는 클래스.
  *
- * 기본으로 한국어(영문 포함)·일본어 인식기를 실행하고, 사용자가 설치한 추가 언어 팩(중국어·힌디어)을
- * 병렬로 실행한 뒤 중복 영역을 신뢰도 기준으로 병합합니다.
+ * 한국어(영문 포함)·일본어·중국어 인식기를 기본으로 병렬 실행한 뒤
+ * 중복 영역을 신뢰도 기준으로 병합합니다.
  */
 @ServiceScoped
 internal class RegionRecognizer @Inject constructor() {
     /** 문자 체계(`OcrScript`)별 ML Kit `TextRecognizer` 인스턴스 캐시. */
     private val clients = mutableMapOf<OcrScript, TextRecognizer>()
 
-    /** 선택적 언어 팩의 모듈 설치 확인·요청에 필요한 ML Kit `TextRecognizer`를 반환합니다. */
-    fun optionalClient(pack: LanguagePack): TextRecognizer = client(pack.script)
-
     /**
-     * 전달된 `bitmap`에서 활성화된 모든 문자 체계로 OCR을 실행하고,
+     * 전달된 `bitmap`에서 기본 문자 체계(한국어/영문·일본어·중국어)로 OCR을 실행하고,
      * 중복 줄 제거·일본어 세로쓰기 병합·읽기 순서 정렬까지 마친 결과를 `onResult`로 전달합니다.
      * 모든 인식기가 실패하면 `null`을 전달합니다.
      */
-    fun recognize(bitmap: Bitmap, enabledPacks: Set<LanguagePack>, onResult: (List<RecognizedLine>?) -> Unit) {
+    fun recognize(bitmap: Bitmap, onResult: (List<RecognizedLine>?) -> Unit) {
         val scale = ocrScale(bitmap)
         // 작은 글자 인식률을 높이기 위해 일정 크기 이하 비트맵은 2배 업스케일합니다.
         val ocrBitmap = if (scale > 1) {
@@ -61,7 +57,7 @@ internal class RegionRecognizer @Inject constructor() {
             bitmap
         }
         val input = InputImage.fromBitmap(ocrBitmap, 0)
-        val scripts = listOf(OcrScript.KOREAN, OcrScript.JAPANESE) + enabledPacks.map { it.script }
+        val scripts = listOf(OcrScript.KOREAN, OcrScript.JAPANESE, OcrScript.CHINESE)
         val text = scripts.associateWith { client(it).process(input) }
         Tasks.whenAllComplete(text.values).addOnCompleteListener {
             if (ocrBitmap !== bitmap) ocrBitmap.recycle()
@@ -101,7 +97,6 @@ internal class RegionRecognizer @Inject constructor() {
             OcrScript.KOREAN -> KoreanTextRecognizerOptions.Builder().build()
             OcrScript.JAPANESE -> JapaneseTextRecognizerOptions.Builder().build()
             OcrScript.CHINESE -> ChineseTextRecognizerOptions.Builder().build()
-            OcrScript.DEVANAGARI -> DevanagariTextRecognizerOptions.Builder().build()
         }
         TextRecognition.getClient(options)
     }
@@ -226,7 +221,7 @@ internal data class OcrCandidate(val line: RecognizedLine, val score: Float)
  * 지원하는 OCR 문자 체계 및 해당 ML Kit 언어 태그 정의.
  */
 internal enum class OcrScript(val languageTag: String) {
-    KOREAN("ko"), JAPANESE("ja"), CHINESE("zh"), DEVANAGARI("hi");
+    KOREAN("ko"), JAPANESE("ja"), CHINESE("zh");
 
     /** 주어진 문자가 이 문자 체계의 고유 문자에 속하는지 판별합니다. */
     fun matches(character: Char): Boolean = when (this) {
@@ -234,7 +229,6 @@ internal enum class OcrScript(val languageTag: String) {
             character in '\uac00'..'\ud7af'
         JAPANESE -> isKana(character) || isHan(character)
         CHINESE -> isHan(character)
-        DEVANAGARI -> character in '\u0900'..'\u097f' && character.isLetter()
     }
 }
 

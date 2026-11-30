@@ -49,8 +49,8 @@ dependencies {
     implementation(libs.mlkit.text.korean)
     implementation(libs.mlkit.text.japanese)
     implementation(libs.mlkit.text.chinese)
-    implementation(libs.mlkit.text.devanagari)
-    implementation(libs.play.services.base)
     implementation(libs.mlkit.language.id)
     implementation(libs.mlkit.translate)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

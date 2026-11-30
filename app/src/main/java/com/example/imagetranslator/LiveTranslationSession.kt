@@ -26,8 +26,6 @@ internal class LiveTranslationSession(
     private val translator: RegionTranslator,
     /** 주기적 샘플링 및 타임아웃 예약에 사용하는 메인 스레드 핸들러. */
     private val handler: Handler,
-    /** 현재 설치되어 활성화된 추가 언어 팩 집합을 반환하는 공급자. */
-    private val enabledPacks: () -> Set<LanguagePack>,
     /** 최신 번역 라벨 목록과 진행 상태를 서비스로 전달하는 콜백. */
     private val onUpdate: (List<LiveLabel>, LiveStatus) -> Unit,
     /** 화면 회전·크기 변경이 감지되었을 때 호출되는 콜백. */
@@ -53,9 +51,6 @@ internal class LiveTranslationSession(
 
     /** 현재 캡처 요청이 시작된 시점의 `overlayRevision`. */
     private var sampleRevision = 0
-
-    /** 직전 OCR 시점에 활성화되어 있던 추가 언어 팩 집합. */
-    private var previousPacks = emptySet<LanguagePack>()
 
     /** 가장 최근 OCR로 인식된 텍스트 줄 목록. */
     private var lines = emptyList<RecognizedLine>()
@@ -136,21 +131,19 @@ internal class LiveTranslationSession(
             return
         }
         sourceNeeded = false
-        val packs = enabledPacks()
-        if (packs == previousPacks && previousFrame?.sameAs(bitmap) == true) {
+        if (previousFrame?.sameAs(bitmap) == true) {
             bitmap.recycle()
             handler.postDelayed(nextSample, SAMPLE_INTERVAL_MS)
             return
         }
 
-        recognizer.recognize(bitmap, packs) { recognized ->
+        recognizer.recognize(bitmap) { recognized ->
             if (!running || !checkGeometry()) {
                 bitmap.recycle()
                 return@recognize
             }
             previousFrame?.recycle()
             previousFrame = bitmap
-            previousPacks = packs
             if (lines != recognized || translated?.any { it.failed } == true) {
                 lines = recognized.orEmpty()
                 translated = null

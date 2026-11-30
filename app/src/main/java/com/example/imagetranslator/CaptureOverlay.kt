@@ -134,10 +134,6 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
-            is CaptureState.LanguagePacks -> {
-                val screen = screenGeometry()
-                layout(minOf(dp(420), screen.width - dp(32)), screen.height / 2, Gravity.CENTER)
-            }
             else -> controlLayout(Gravity.TOP)
         }
         shown = addOverlay(params) { CaptureOverlayContent(state, onIntent) }
