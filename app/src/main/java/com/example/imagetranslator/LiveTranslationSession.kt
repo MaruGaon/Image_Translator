@@ -1,5 +1,6 @@
 package com.example.imagetranslator
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
@@ -143,6 +144,7 @@ internal class LiveTranslationSession(
      * - 패시브 관찰 모드이면 `observe()`로 화면 변화만 확인합니다.
      * - 원본 읽기 모드이면 직전 프레임과 비교해 변화가 있을 때만 OCR 및 번역을 요청합니다.
      */
+    @SuppressLint("ThreadConstraint")
     private fun onFrame(bitmap: Bitmap?) {
         handler.removeCallbacks(captureTimeout)
         if (readingSource) overlay.setSamplingHidden(false)
