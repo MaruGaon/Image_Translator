@@ -22,7 +22,9 @@ internal sealed interface CaptureState {
         /** 원문 위치 위에 그려질 번역 라벨 목록. */
         val labels: List<LiveLabel> = emptyList(),
         /** 현재 실시간 번역 진행 상태 (정상/번역 중/일부 실패). */
-        val status: LiveStatus = LiveStatus.ACTIVE
+        val status: LiveStatus = LiveStatus.ACTIVE,
+        /** 현재 PC 로컬 AI(Bluetooth) 엔진을 사용 중인지 여부. */
+        val usingPc: Boolean = false
     ) : CaptureState
 }
 
@@ -36,6 +38,24 @@ internal enum class LiveStatus {
     TRANSLATING,
     /** OCR 또는 일부 줄의 번역에 실패한 상태. */
     INCOMPLETE
+}
+
+/** 번역 오버레이 라벨의 배경 채우기 방식. */
+enum class OverlayBackgroundStyle {
+    /** 원문 주변 색상을 추출해 소프트 블러로 자연스럽게 덮기. */
+    BLUR,
+    /** 불투명 흰색 배경에 검은색 글씨로 표시. */
+    WHITE,
+    /** 불투명 검은색 배경에 흰색 글씨로 표시. */
+    BLACK
+}
+
+/** 번역 대상 콘텐츠에 따른 글자 크기 정책. */
+enum class TranslationContentStyle {
+    /** 웹툰·만화 번역: 말풍선 밖으로 넘치지 않도록 글자 크기를 최대 10sp로 제한. */
+    WEBTOON,
+    /** 일반 번역: 크기 제한 없이 인식된 원문 글자 크기 비율로 표시. */
+    GENERAL
 }
 
 /**
@@ -53,6 +73,9 @@ internal sealed interface CaptureIntent {
 
     /** 실시간 번역 중지 및 대기(`Ready`) 상태 복귀 요청. */
     data object StopLiveTranslation : CaptureIntent
+
+    /** 현재 선택 영역을 즉시 다시 캡처·번역하는 수동 재번역 요청. */
+    data object RefreshTranslation : CaptureIntent
 
     /** 포그라운드 서비스 완전 종료 요청. */
     data object Stop : CaptureIntent

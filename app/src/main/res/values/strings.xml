@@ -6,6 +6,9 @@
     <string name="live_translation">실시간 번역</string>
     <string name="live_translating">번역 준비 중…</string>
     <string name="live_incomplete">일부 처리 실패</string>
+    <string name="engine_badge_pc">PC AI</string>
+    <string name="engine_badge_mobile">모바일</string>
+    <string name="refresh_translation">재번역</string>
     <string name="reselect_region">다시 선택</string>
     <string name="stop_live_translation">중지</string>
     <string name="capture_channel">화면 인식</string>

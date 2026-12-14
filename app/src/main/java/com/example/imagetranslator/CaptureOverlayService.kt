@@ -23,6 +23,9 @@ import android.widget.Toast
 import androidx.core.app.ServiceCompat
 import androidx.core.content.IntentCompat
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import javax.inject.Inject
 
 /**
@@ -38,6 +41,9 @@ class CaptureOverlayService : Service() {
 
     /** ML Kit 언어 감지 및 한국어 번역기 (Hilt 주입). */
     @Inject internal lateinit var translator: RegionTranslator
+
+    /** 번역 모드 및 배경 스타일 설정을 공유하는 브리지 (Hilt 주입). */
+    @Inject internal lateinit var bridge: BluetoothTranslationBridge
 
     /** UI 업데이트 및 주기적 캡처 스케줄링에 사용하는 메인 스레드 핸들러. */
     private val handler = Handler(Looper.getMainLooper())
@@ -102,7 +108,7 @@ class CaptureOverlayService : Service() {
             val windows = CaptureOverlay(this).also { overlay = it }
             capture = SelectedRegionCapture(session, windows.screenGeometry(), handler)
             windows.render(state, ::dispatch)
-            isRunning = true
+            _runningState.value = true
         } catch (_: RuntimeException) {
             Toast.makeText(this, R.string.capture_start_failed, Toast.LENGTH_LONG).show()
             stopSelf()
@@ -126,7 +132,7 @@ class CaptureOverlayService : Service() {
      * MediaProjection 및 ML Kit 클라이언트를 모두 해제합니다.
      */
     override fun onDestroy() {
-        isRunning = false
+        _runningState.value = false
         stopLiveTranslation()
         handler.removeCallbacksAndMessages(null)
         overlay?.close()
@@ -159,6 +165,9 @@ class CaptureOverlayService : Service() {
                 stopLiveTranslation()
                 transitionTo(CaptureState.Ready)
             }
+            CaptureIntent.RefreshTranslation -> if (current is CaptureState.Live) {
+                liveSession?.refreshNow()
+            }
             CaptureIntent.Stop -> stopSelf()
         }
     }
@@ -179,14 +188,18 @@ class CaptureOverlayService : Service() {
             transitionTo(CaptureState.Ready)
             return
         }
-        transitionTo(CaptureState.Live(region))
+        transitionTo(CaptureState.Live(region, usingPc = translator.isUsingPc))
         liveSession = LiveTranslationSession(
             screen, region, source, windows, recognizer, translator, handler,
-            onUpdate = { labels, status ->
+            onUpdate = { labels, status, usingPc ->
                 val current = state as? CaptureState.Live
-                if (current != null) transitionTo(current.copy(labels = labels, status = status))
+                if (current != null) {
+                    transitionTo(current.copy(labels = labels, status = status, usingPc = usingPc))
+                }
             },
-            onScreenChanged = ::screenChanged
+            onScreenChanged = ::screenChanged,
+            backgroundStyleProvider = { bridge.backgroundStyle.value },
+            contentStyleProvider = { bridge.contentStyle.value }
         ).also { it.start() }
     }
 
@@ -254,14 +267,23 @@ class CaptureOverlayService : Service() {
         /** MediaProjection 권한 데이터 인텐트 키. */
         private const val EXTRA_DATA = "resultData"
 
-        /** 현재 서비스가 활성 실행 중인지 여부 (`CapturePermissionActivity`에서 중복 실행 방지에 사용). */
-        internal var isRunning = false
-            private set
+        private val _runningState = MutableStateFlow(false)
+
+        /** 홈 화면에서 서비스 실행 상태를 구독할 수 있는 StateFlow. */
+        internal val runningState: StateFlow<Boolean> = _runningState.asStateFlow()
+
+        /** 현재 서비스가 활성 실행 중인지 여부. */
+        internal val isRunning: Boolean
+            get() = _runningState.value
 
         /** `MediaProjection` 승인 결과를 담아 서비스를 시작하기 위한 인텐트를 생성합니다. */
         internal fun startIntent(context: Context, resultCode: Int, data: Intent): Intent =
             Intent(context, CaptureOverlayService::class.java)
                 .putExtra(EXTRA_CODE, resultCode)
                 .putExtra(EXTRA_DATA, data)
+
+        /** 실행 중인 포그라운드 서비스를 종료하기 위한 인텐트를 생성합니다. */
+        internal fun stopIntent(context: Context): Intent =
+            Intent(context, CaptureOverlayService::class.java).setAction(ACTION_STOP)
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlin.math.max
 import kotlin.math.min
@@ -40,16 +43,39 @@ import kotlin.math.roundToInt
 /**
  * 서비스 상태(`CaptureState`)에 따라 적절한 Compose 오버레이 UI를 분기해 렌더링하는 루트 컴포저블.
  */
+internal fun AppFontTypography(): Typography {
+    val family = FontFamily(Font(R.font.pretendard_medium))
+    val base = Typography()
+    return Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = family),
+        displayMedium = base.displayMedium.copy(fontFamily = family),
+        displaySmall = base.displaySmall.copy(fontFamily = family),
+        headlineLarge = base.headlineLarge.copy(fontFamily = family),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family),
+        titleLarge = base.titleLarge.copy(fontFamily = family),
+        titleMedium = base.titleMedium.copy(fontFamily = family),
+        titleSmall = base.titleSmall.copy(fontFamily = family),
+        bodyLarge = base.bodyLarge.copy(fontFamily = family),
+        bodyMedium = base.bodyMedium.copy(fontFamily = family),
+        bodySmall = base.bodySmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family),
+        labelMedium = base.labelMedium.copy(fontFamily = family),
+        labelSmall = base.labelSmall.copy(fontFamily = family)
+    )
+}
+
 @Composable
 internal fun CaptureOverlayContent(state: CaptureState, onIntent: (CaptureIntent) -> Unit) {
-    MaterialTheme {
+    val typography = remember { AppFontTypography() }
+    MaterialTheme(typography = typography) {
         when (state) {
             CaptureState.Ready -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActionButton(R.string.select_region) { onIntent(CaptureIntent.SelectRegion) }
                 ActionButton(R.string.stop_capture) { onIntent(CaptureIntent.Stop) }
             }
             is CaptureState.Selecting -> RegionSelection(onIntent)
-            is CaptureState.Live -> LiveControls(state.status, onIntent)
+            is CaptureState.Live -> LiveControls(state.status, state.usingPc, onIntent)
         }
     }
 }
@@ -136,23 +162,25 @@ private fun RegionSelection(onIntent: (CaptureIntent) -> Unit) {
 }
 
 /**
- * 실시간 번역 실행 중에 현재 상태(실시간 번역/번역 준비 중/일부 실패)와
- * '다시 선택', '중지' 버튼을 표시하는 플로팅 컨트롤 바 UI.
+ * 실시간 번역 실행 중에 현재 엔진(PC AI/모바일), 진행 상태와
+ * '재번역', '다시 선택', '중지' 버튼을 표시하는 플로팅 컨트롤 바 UI.
  */
 @Composable
-private fun LiveControls(status: LiveStatus, onIntent: (CaptureIntent) -> Unit) {
+private fun LiveControls(status: LiveStatus, usingPc: Boolean, onIntent: (CaptureIntent) -> Unit) {
     Surface(shape = MaterialTheme.shapes.medium) {
         Row(
             Modifier.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val engine = stringResource(if (usingPc) R.string.engine_badge_pc else R.string.engine_badge_mobile)
             val label = when (status) {
                 LiveStatus.ACTIVE -> R.string.live_translation
                 LiveStatus.TRANSLATING -> R.string.live_translating
                 LiveStatus.INCOMPLETE -> R.string.live_incomplete
             }
-            Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+            Text("$engine · ${stringResource(label)}", style = MaterialTheme.typography.labelMedium)
+            ActionButton(R.string.refresh_translation) { onIntent(CaptureIntent.RefreshTranslation) }
             ActionButton(R.string.reselect_region) { onIntent(CaptureIntent.SelectRegion) }
             ActionButton(R.string.stop_live_translation) { onIntent(CaptureIntent.StopLiveTranslation) }
         }

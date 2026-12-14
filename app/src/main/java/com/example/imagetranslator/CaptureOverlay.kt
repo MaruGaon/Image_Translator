@@ -112,8 +112,13 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
         if (state is CaptureState.Live) {
             liveState = state
             val region = state.region
-            translationView = addOverlay(translationLayout(region)) {
-                LiveTranslationOverlay(liveState?.labels.orEmpty())
+            translationView = addOverlay(translationLayout()) {
+                val current = liveState
+                LiveTranslationOverlay(
+                    labels = current?.labels.orEmpty(),
+                    regionLeft = current?.region?.left ?: 0,
+                    regionTop = current?.region?.top ?: 0
+                )
             }
             // 선택 영역이 화면 위쪽에 있으면 컨트롤 바를 아래에, 아래쪽에 있으면 위에 배치합니다.
             val edge = if (region.centerY() < screenGeometry().height / 2) Gravity.BOTTOM else Gravity.TOP
@@ -194,15 +199,14 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
     }
 
     /**
-     * 선택된 영역(`region`)과 정확히 일치하는 위치·크기의 번역 표시용 `LayoutParams`를 생성합니다.
+     * 전체 화면 크기의 터치 투과 번역 표시용 `LayoutParams`를 생성합니다.
+     * 선택 영역을 조금 벗어나는 번역 라벨도 화면 경계 안에서는 잘리지 않게 표시하기 위함입니다.
      * - `FLAG_NOT_TOUCHABLE`로 아래 앱의 터치를 방해하지 않습니다.
      * - `alpha = 0.94f`로 약간의 투명을 유지해 패시브 감시 캡처 시 라벨 뒤의 화면 변화를 감지할 수 있게 합니다.
      */
     @SuppressLint("RtlHardcoded")
-    private fun translationLayout(region: Rect) =
-        layout(region.width(), region.height(), Gravity.TOP or Gravity.LEFT).apply {
-            x = region.left
-            y = region.top
+    private fun translationLayout() =
+        layout(MATCH, MATCH, Gravity.TOP or Gravity.LEFT).apply {
             flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -212,8 +216,8 @@ internal class CaptureOverlay(service: Context) : SavedStateRegistryOwner {
                 @Suppress("DEPRECATION")
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
-            // Keep slight transparency so passive capture can still detect screen changes under labels.
-            alpha = 0.94f
+            // Keep minimal transparency so passive capture can still detect screen changes without showing source text.
+            alpha = 0.98f
         }
 
     /** 포커스를 빼앗지 않는(`FLAG_NOT_FOCUSABLE`) 반투명 오버레이 공통 `LayoutParams`를 생성합니다. */

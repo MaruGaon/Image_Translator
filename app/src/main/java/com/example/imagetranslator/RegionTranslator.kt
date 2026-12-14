@@ -1,5 +1,6 @@
 package com.example.imagetranslator
 
+import android.graphics.Bitmap
 import android.util.LruCache
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -31,7 +32,35 @@ internal data class TranslatedLine(
  * - `(원본 언어 코드, 원문)` 키로 최대 256개의 번역 결과를 `LruCache`에 보관해 반복 번역을 생략합니다.
  */
 @ServiceScoped
-internal class RegionTranslator @Inject constructor() {
+internal class RegionTranslator @Inject constructor(
+    private val bridge: BluetoothTranslationBridge
+) {
+    /** 현재 설정된 모드와 연결 상태를 기준으로 PC 로컬 AI 번역이 활성인지 여부. */
+    val isUsingPc: Boolean
+        get() = when (bridge.mode.value) {
+            TranslationMode.PC, TranslationMode.PC_IMAGE -> true
+            TranslationMode.MOBILE -> false
+            TranslationMode.AUTO -> bridge.isConnected
+        }
+
+    /** 캡처 이미지 자체를 PC로 보내 PC OCR + 로컬 AI 번역을 수행하는 모드인지 여부. */
+    val isPcImageMode: Boolean
+        get() = bridge.mode.value == TranslationMode.PC_IMAGE
+
+    fun translateImage(
+        bitmap: Bitmap,
+        hints: List<RecognizedLine> = emptyList(),
+        onResult: (ImageTranslateResult?) -> Unit
+    ) {
+        if (!bridge.isConnected) {
+            onResult(null)
+            return
+        }
+        bridge.translateImage(bitmap, hints) { result ->
+            if (!closed) onResult(result)
+        }
+    }
+
     /** OCR 언어 태그가 비어 있거나 `"und"`일 때 문장 언어를 판별하는 ML Kit 언어 감지기. */
     private val identifier = lazy { LanguageIdentification.getClient() }
 
@@ -48,21 +77,65 @@ internal class RegionTranslator @Inject constructor() {
     private var closed = false
 
     /**
-     * 인식된 모든 줄(`lines`)을 병렬로 한국어 번역하고, 전체 완료 시 `onResult`로 결과를 반환합니다.
-     * - 글자가 없는 줄(숫자·기호)은 번역을 건너뜁니다.
-     * - 개별 줄의 언어가 판별되지 않으면 선택 영역 전체 텍스트로 추정한 `regionLanguage`를 폴백으로 사용합니다.
+     * 인식된 모든 줄(`lines`)을 현재 모드(자동/모바일/PC)에 따라 한국어로 번역합니다.
+     * - `AUTO`: PC Bluetooth 연결 시 PC 로컬 AI 우선, 실패·미연결 시 모바일 ML Kit으로 자동 전환.
+     * - `PC`: PC 로컬 AI만 사용 (미연결 시 실패 반환).
+     * - `MOBILE`: 항상 모바일 ML Kit 온디바이스 번역 사용.
      */
-    fun translate(lines: List<RecognizedLine>, onResult: (List<TranslatedLine>) -> Unit) {
+    fun translate(
+        lines: List<RecognizedLine>,
+        forceRefresh: Boolean = false,
+        onResult: (List<TranslatedLine>) -> Unit
+    ) {
+        when (bridge.mode.value) {
+            TranslationMode.MOBILE -> translateOnDevice(lines, forceRefresh, onResult)
+            TranslationMode.PC, TranslationMode.PC_IMAGE -> {
+                if (!bridge.isConnected) {
+                    onResult(failTranslatable(lines))
+                    return
+                }
+                bridge.translate(lines, forceRefresh) { pcResult ->
+                    if (!closed) onResult(pcResult ?: failTranslatable(lines))
+                }
+            }
+            TranslationMode.AUTO -> {
+                if (bridge.isConnected) {
+                    bridge.translate(lines, forceRefresh) { pcResult ->
+                        if (closed) return@translate
+                        if (pcResult != null) {
+                            onResult(pcResult)
+                        } else {
+                            translateOnDevice(lines, forceRefresh, onResult)
+                        }
+                    }
+                } else {
+                    translateOnDevice(lines, forceRefresh, onResult)
+                }
+            }
+        }
+    }
+
+    private fun failTranslatable(lines: List<RecognizedLine>): List<TranslatedLine> =
+        lines.map { line ->
+            val skip = line.text.none(Char::isLetter) || line.languageTag == "ko"
+            TranslatedLine(line, failed = !skip)
+        }
+
+    private fun translateOnDevice(
+        lines: List<RecognizedLine>,
+        forceRefresh: Boolean,
+        onResult: (List<TranslatedLine>) -> Unit
+    ) {
         val regionLanguage by lazy { identifyLanguage(lines.joinToString(" ") { it.text }) }
         val translations = lines.map { line ->
             when {
                 line.text.none(Char::isLetter) -> Tasks.forResult(TranslatedLine(line))
-                knownLanguage(line.languageTag) != null -> translateLine(line, line.languageTag)
+                knownLanguage(line.languageTag) != null -> translateLine(line, line.languageTag, forceRefresh)
                 else -> identifyLanguage(line.text).continueWithTask { detected ->
                     val tag = detected.result
                     when {
-                        tag != null || lines.size == 1 -> translateLine(line, tag)
-                        else -> regionLanguage.continueWithTask { translateLine(line, it.result) }
+                        tag != null || lines.size == 1 -> translateLine(line, tag, forceRefresh)
+                        else -> regionLanguage.continueWithTask { translateLine(line, it.result, forceRefresh) }
                     }
                 }
             }
@@ -86,15 +159,17 @@ internal class RegionTranslator @Inject constructor() {
 
     /**
      * 단일 줄(`line`)을 지정된 언어 태그(`tag`)에서 한국어로 번역합니다.
-     * 이미 한국어이면 번역 없이 반환하고, 캐시에 있으면 캐시 값을 즉시 반환합니다.
+     * 이미 한국어이면 번역 없이 반환하고, 캐시에 있으면(`forceRefresh == false`) 캐시 값을 즉시 반환합니다.
      */
-    private fun translateLine(line: RecognizedLine, tag: String?): Task<TranslatedLine> {
+    private fun translateLine(line: RecognizedLine, tag: String?, forceRefresh: Boolean): Task<TranslatedLine> {
         val source = tag?.let(TranslateLanguage::fromLanguageTag)
         if (source == TranslateLanguage.KOREAN) return Tasks.forResult(TranslatedLine(line))
         if (source == null || closed) return Tasks.forResult(TranslatedLine(line, failed = true))
 
         val key = source to line.text
-        translations.get(key)?.let { return Tasks.forResult(TranslatedLine(line, korean = it)) }
+        if (!forceRefresh) {
+            translations.get(key)?.let { return Tasks.forResult(TranslatedLine(line, korean = it)) }
+        }
         return prepare(source).continueWithTask { ready ->
             if (ready.isSuccessful && !closed) {
                 client(source).translate(line.text).continueWith { translated ->

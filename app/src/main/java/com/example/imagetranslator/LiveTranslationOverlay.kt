@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -25,14 +26,21 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.get
 import java.text.BreakIterator
 import java.util.Locale
@@ -57,11 +65,19 @@ internal data class LiveLabel(
     val vertical: Boolean,
     val fontHeightPx: Int,
     val ink: Int,
-    val backdrop: Bitmap
+    val backdrop: Bitmap,
+    val blurPaddingPx: Int = 0,
+    val maxFontSp: Float? = 10f
 )
 
 /** 겹침 방지 배치 계산 중 원본 위치(`source`)와 확장·조정된 영역(`bounds`)을 함께 보관하는 내부 모델. */
-private data class LabelRegion(val source: Rect, val bounds: Rect, val text: String, val vertical: Boolean)
+private data class LabelRegion(
+    val source: Rect,
+    val bounds: Rect,
+    val text: String,
+    val vertical: Boolean,
+    val sourceFontHeightPx: Int
+)
 
 /**
  * 번역된 줄 목록(`translated`)과 원본 캡처 프레임(`frame`)으로부터
@@ -73,18 +89,37 @@ private data class LabelRegion(val source: Rect, val bounds: Rect, val text: Str
 internal fun buildLiveLabels(
     frame: Bitmap,
     translated: List<TranslatedLine>,
-    densityDpi: Int
+    densityDpi: Int,
+    allowOverflowLeft: Int = 0,
+    allowOverflowTop: Int = 0,
+    allowOverflowRight: Int = 0,
+    allowOverflowBottom: Int = 0,
+    backgroundStyle: OverlayBackgroundStyle = OverlayBackgroundStyle.BLUR,
+    contentStyle: TranslationContentStyle = TranslationContentStyle.WEBTOON
 ): List<LiveLabel> {
-    val minHeightPx = (16f * (densityDpi / 160f)).roundToInt().coerceAtLeast(1)
-    val labelGapPx = (1f * (densityDpi / 160f)).roundToInt().coerceAtLeast(1)
+    val scale = densityDpi / 160f
+    val minHeightPx = (16f * scale).roundToInt().coerceAtLeast(1)
+    val labelGapPx = (2f * scale).roundToInt().coerceAtLeast(1)
+    // 번역문이 길어 여러 줄이 필요할 때 글자가 잘리지 않도록 최대 18dp까지 여유를 허용합니다.
+    val overflowLimitPx = (18f * scale).roundToInt()
+    val minX = -min(allowOverflowLeft.coerceAtLeast(0), overflowLimitPx)
+    val minY = -min(allowOverflowTop.coerceAtLeast(0), overflowLimitPx)
+    val maxX = frame.width + min(allowOverflowRight.coerceAtLeast(0), overflowLimitPx)
+    val maxY = frame.height + min(allowOverflowBottom.coerceAtLeast(0), overflowLimitPx)
+
     val candidates = translated.mapNotNull { line ->
         val text = line.korean?.takeUnless { it == line.source.text } ?: return@mapNotNull null
         val bounds = Rect(line.source.bounds ?: return@mapNotNull null)
         if (!bounds.intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
 
-        val vertical = line.source.vertical ||
-            (bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1)
-        LabelRegion(bounds, bounds, text, vertical)
+        // 세로쓰기는 일본어/중국어에 한해서만 적용 (영어 등 가로쓰기 언어의 세로 긴 말풍선 오인 방지)
+        val isVerticalScript = line.source.languageTag == OcrScript.JAPANESE.languageTag ||
+            line.source.languageTag == OcrScript.CHINESE.languageTag
+        val vertical = isVerticalScript && (line.source.vertical ||
+            (bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1))
+        val sourceFontHeight = line.source.lineHeightPx.takeIf { it > 0 }
+            ?: if (vertical) bounds.width() else bounds.height()
+        LabelRegion(bounds, bounds, text, vertical, sourceFontHeight)
     }
 
     // Give each label its source area before allowing nearby labels to use padding.
@@ -97,15 +132,31 @@ internal fun buildLiveLabels(
     val labels = mutableListOf<LiveLabel>()
     for ((index, region) in regions.withIndex()) {
         val bounds = region.bounds
-        val fontHeight = if (region.vertical) bounds.width() else bounds.height()
-        val padding = (fontHeight / 4).coerceIn(4, 16)
-        val sidePadding = if (region.vertical) min(padding, 2) else padding
+        val fontHeight = region.sourceFontHeightPx.coerceAtLeast(1)
+        // 원문 글자 획 끝까지 완전히 덮도록 블러 패치 여백을 넉넉히(최소 8dp ~ 최대 16dp) 잡습니다.
+        val minBlurPad = (8f * scale).roundToInt().coerceAtLeast(6)
+        val maxBlurPad = (16f * scale).roundToInt().coerceAtLeast(minBlurPad)
+        val padding = (fontHeight / 3).coerceIn(minBlurPad, maxBlurPad)
+        val sidePadding = if (region.vertical) min(padding, (6f * scale).roundToInt().coerceAtLeast(4)) else padding
         val padded = Rect(bounds).apply {
             inset(-sidePadding, -padding)
-            if (!region.vertical && height() < minHeightPx) {
-                inset(0, -((minHeightPx - height() + 1) / 2))
+            if (!region.vertical) {
+                val estimatedCharPx = max(fontHeight * 0.65f, 7f * scale)
+                val neededWidth = (region.text.length * estimatedCharPx).roundToInt() + sidePadding * 2
+                if (neededWidth > width()) {
+                    val extraX = min((neededWidth - width() + 1) / 2, overflowLimitPx)
+                    inset(-extraX, 0)
+                    val linesNeeded = (neededWidth.toFloat() / width().coerceAtLeast(1)).coerceIn(1f, 4f)
+                    val targetHeight = max(minHeightPx, (fontHeight * linesNeeded * 1.05f).roundToInt())
+                    if (height() < targetHeight) {
+                        inset(0, -((targetHeight - height() + 1) / 2))
+                    }
+                }
+                if (height() < minHeightPx) {
+                    inset(0, -((minHeightPx - height() + 1) / 2))
+                }
             }
-            if (!intersect(0, 0, frame.width, frame.height)) {
+            if (!intersect(minX, minY, maxX, maxY)) {
                 set(bounds)
             }
         }
@@ -114,7 +165,13 @@ internal fun buildLiveLabels(
         val patch = fitLabel(padded, bounds, occupied)
             ?: fitLabel(bounds, bounds, placedWithGap)
             ?: continue
-        labels.add(buildLiveLabel(frame, region, patch, sidePadding, max(fontHeight, minHeightPx)))
+        // 글자는 패치 안쪽(원문 영역 중심)에 머물도록 블러 여백을 기록합니다.
+        val innerPad = min(sidePadding, (patch.width() - bounds.width()).coerceAtLeast(0) / 2)
+        labels.add(
+            buildLiveLabel(
+                frame, region, patch, max(padding, sidePadding), max(fontHeight, minHeightPx), innerPad, backgroundStyle, contentStyle
+            )
+        )
     }
     return labels
 }
@@ -146,37 +203,67 @@ private fun fitLabel(desired: Rect, source: Rect, occupied: List<Rect>): Rect? {
 private fun Rect.area(): Int = width() * height()
 
 /**
- * 원문 양쪽 바깥 픽셀을 선형 보간해 자연스러운 배경 패치(`backdrop`)를 생성하고,
- * 배경과 휘도 차이가 가장 큰 픽셀을 글자색(`ink`)으로 추정해 `LiveLabel`을 만듭니다.
+ * 원문 양쪽 바깥 픽셀을 선형 보간해 말풍선 배경색을 복원하고, 저해상도 소프트 블러 느낌의
+ * 불투명 배경 패치(`backdrop`)를 생성합니다. 배경과 휘도 차이가 가장 큰 픽셀을 글자색(`ink`)으로 추정합니다.
  */
-private fun buildLiveLabel(frame: Bitmap, region: LabelRegion, patch: Rect, padding: Int, fontHeight: Int): LiveLabel {
+private fun buildLiveLabel(
+    frame: Bitmap,
+    region: LabelRegion,
+    patch: Rect,
+    padding: Int,
+    fontHeight: Int,
+    blurPaddingPx: Int,
+    backgroundStyle: OverlayBackgroundStyle,
+    contentStyle: TranslationContentStyle
+): LiveLabel {
+    val maxFontSp = if (contentStyle == TranslationContentStyle.WEBTOON) 10f else null
     val bounds = region.source
     val vertical = region.vertical
     val sampleWidth = min(patch.width(), 40)
     val sampleHeight = min(patch.height(), 24)
     val pixels = IntArray(sampleWidth * sampleHeight)
+
+    if (backgroundStyle == OverlayBackgroundStyle.WHITE || backgroundStyle == OverlayBackgroundStyle.BLACK) {
+        val bgColor = if (backgroundStyle == OverlayBackgroundStyle.WHITE) PixelColor.WHITE else PixelColor.BLACK
+        val inkColor = if (backgroundStyle == OverlayBackgroundStyle.WHITE) PixelColor.BLACK else PixelColor.WHITE
+        pixels.fill(bgColor)
+        return LiveLabel(
+            patch, region.text, vertical, fontHeight, inkColor,
+            Bitmap.createBitmap(pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888),
+            blurPaddingPx,
+            maxFontSp
+        )
+    }
+
     var ink = PixelColor.WHITE
     var contrast = 0f
-    // Blend pixels on opposite sides of the text to cover it without a solid caption box.
+
+    // 말풍선 영역 전체를 부드럽게 뭉개기 위해 주변 평균 색상을 보조 블러 톤으로 혼합합니다.
+    val blurTint = sampleBlurTint(frame, patch)
+
     for (row in 0 until sampleHeight) {
         for (column in 0 until sampleWidth) {
-            val x = patch.left + (column + 0.5f).times(patch.width() / sampleWidth.toFloat()).toInt()
-            val y = patch.top + (row + 0.5f).times(patch.height() / sampleHeight.toFloat()).toInt()
-            val background = nearbyColor(frame, bounds, x, y, vertical)
+            val rawX = patch.left + (column + 0.5f).times(patch.width() / sampleWidth.toFloat()).toInt()
+            val rawY = patch.top + (row + 0.5f).times(patch.height() / sampleHeight.toFloat()).toInt()
+            val x = rawX.coerceIn(0, frame.width - 1)
+            val y = rawY.coerceIn(0, frame.height - 1)
+            val edgeColor = nearbyColor(frame, bounds, x, y, vertical)
+            val background = blendColors(edgeColor, blurTint, 0.35f)
             if (bounds.contains(x, y)) {
                 val source = frame[x, y]
-                val difference = abs(PixelColor.luminance(source) - PixelColor.luminance(background))
+                val difference = abs(PixelColor.luminance(source) - PixelColor.luminance(edgeColor))
                 if (difference > contrast) {
                     ink = source
                     contrast = difference
                 }
             }
             val edgeDistance = min(
-                min(x - patch.left, patch.right - 1 - x),
-                min(y - patch.top, patch.bottom - 1 - y)
+                min(rawX - patch.left, patch.right - 1 - rawX),
+                min(rawY - patch.top, patch.bottom - 1 - rawY)
             )
-            // 패치 가장자리는 부드럽게 페이드아웃(alpha)해 경계선이 티 나지 않게 합니다.
-            val alpha = (255f * ((edgeDistance + 1f) / max(padding, 2)).coerceAtMost(1f)).roundToInt()
+            // 외곽 3px만 부드럽게 페이드아웃하고 원문 내부는 100% 불투명하게 완전히 덮습니다.
+            val fadeWidth = min(max(padding, 2), 3).toFloat()
+            val alpha = (255f * ((edgeDistance + 1f) / fadeWidth).coerceAtMost(1f)).roundToInt()
             pixels[row * sampleWidth + column] = (background and 0x00ffffff) or (alpha shl 24)
         }
     }
@@ -186,13 +273,49 @@ private fun buildLiveLabel(frame: Bitmap, region: LabelRegion, patch: Rect, padd
     }
     return LiveLabel(
         patch, region.text, vertical, fontHeight, ink,
-        Bitmap.createBitmap(pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888)
+        Bitmap.createBitmap(pixels, sampleWidth, sampleHeight, Bitmap.Config.ARGB_8888),
+        blurPaddingPx,
+        maxFontSp
+    )
+}
+
+/** 영역 외곽 테두리 주변을 듬성듬성 샘플링해 말풍선 내부를 부드럽게 덮을 대표 배경 톤을 계산합니다. */
+private fun sampleBlurTint(frame: Bitmap, patch: Rect): Int {
+    val left = patch.left.coerceIn(0, frame.width - 1)
+    val right = (patch.right - 1).coerceIn(0, frame.width - 1)
+    val top = patch.top.coerceIn(0, frame.height - 1)
+    val bottom = (patch.bottom - 1).coerceIn(0, frame.height - 1)
+    val midX = ((left + right) / 2).coerceIn(0, frame.width - 1)
+    val midY = ((top + bottom) / 2).coerceIn(0, frame.height - 1)
+    val samples = intArrayOf(
+        frame[left, top], frame[midX, top], frame[right, top],
+        frame[left, midY], frame[right, midY],
+        frame[left, bottom], frame[midX, bottom], frame[right, bottom]
+    )
+    var r = 0
+    var g = 0
+    var b = 0
+    for (c in samples) {
+        r += PixelColor.red(c)
+        g += PixelColor.green(c)
+        b += PixelColor.blue(c)
+    }
+    val n = samples.size
+    return PixelColor.rgb(r / n, g / n, b / n)
+}
+
+private fun blendColors(a: Int, b: Int, ratioB: Float): Int {
+    val t = ratioB.coerceIn(0f, 1f)
+    return PixelColor.rgb(
+        (PixelColor.red(a) * (1f - t) + PixelColor.red(b) * t).roundToInt(),
+        (PixelColor.green(a) * (1f - t) + PixelColor.green(b) * t).roundToInt(),
+        (PixelColor.blue(a) * (1f - t) + PixelColor.blue(b) * t).roundToInt()
     )
 }
 
 /**
- * 원문 영역(`bounds`)의 양 끝 바깥(가로쓰기는 상·하, 세로쓰기는 좌·우) 색상을 추출해
- * `(x, y)` 위치의 배경색을 선형 보간으로 계산합니다.
+ * 원문 영역(`bounds`)의 양 끝 바깥(가로쓰기는 상·하, 세로쓰기는 좌·우)에서 여러 지점을 샘플링해
+ * 인접 글자나 선의 노이즈를 배제한 뒤 `(x, y)` 위치의 배경색을 선형 보간으로 계산합니다.
  */
 private fun nearbyColor(frame: Bitmap, bounds: Rect, x: Int, y: Int, vertical: Boolean): Int {
     val before: Int
@@ -201,14 +324,34 @@ private fun nearbyColor(frame: Bitmap, bounds: Rect, x: Int, y: Int, vertical: B
     if (vertical) {
         val left = (bounds.left - 4).coerceAtLeast(0)
         val right = (bounds.right + 3).coerceAtMost(frame.width - 1)
-        before = frame[if (bounds.left > 0) left else right, y]
-        after = frame[if (bounds.right < frame.width) right else left, y]
+        val bx = if (bounds.left > 0) left else right
+        val ax = if (bounds.right < frame.width) right else left
+        before = medianChannelColor(
+            frame[bx, (y - 3).coerceIn(0, frame.height - 1)],
+            frame[bx, y],
+            frame[bx, (y + 3).coerceIn(0, frame.height - 1)]
+        )
+        after = medianChannelColor(
+            frame[ax, (y - 3).coerceIn(0, frame.height - 1)],
+            frame[ax, y],
+            frame[ax, (y + 3).coerceIn(0, frame.height - 1)]
+        )
         fraction = (x - bounds.left).toFloat() / bounds.width()
     } else {
         val top = (bounds.top - 4).coerceAtLeast(0)
         val bottom = (bounds.bottom + 3).coerceAtMost(frame.height - 1)
-        before = frame[x, if (bounds.top > 0) top else bottom]
-        after = frame[x, if (bounds.bottom < frame.height) bottom else top]
+        val by = if (bounds.top > 0) top else bottom
+        val ay = if (bounds.bottom < frame.height) bottom else top
+        before = medianChannelColor(
+            frame[(x - 3).coerceIn(0, frame.width - 1), by],
+            frame[x, by],
+            frame[(x + 3).coerceIn(0, frame.width - 1), by]
+        )
+        after = medianChannelColor(
+            frame[(x - 3).coerceIn(0, frame.width - 1), ay],
+            frame[x, ay],
+            frame[(x + 3).coerceIn(0, frame.width - 1), ay]
+        )
         fraction = (y - bounds.top).toFloat() / bounds.height()
     }
     val weight = fraction.coerceIn(0f, 1f)
@@ -220,48 +363,79 @@ private fun nearbyColor(frame: Bitmap, bounds: Rect, x: Int, y: Int, vertical: B
     )
 }
 
+private fun medianChannelColor(c1: Int, c2: Int, c3: Int): Int {
+    fun med(a: Int, b: Int, c: Int): Int = when {
+        (a in b..c) || (a in c..b) -> a
+        (b in a..c) || (b in c..a) -> b
+        else -> c
+    }
+    return PixelColor.rgb(
+        med(PixelColor.red(c1), PixelColor.red(c2), PixelColor.red(c3)),
+        med(PixelColor.green(c1), PixelColor.green(c2), PixelColor.green(c3)),
+        med(PixelColor.blue(c1), PixelColor.blue(c2), PixelColor.blue(c3))
+    )
+}
+
 /**
- * 계산된 `LiveLabel` 목록을 선택 영역 오버레이 위에 절대 좌표로 배치해 렌더링하는 컴포저블.
- * 가로쓰기는 최소 `10sp` 자동 크기 조절(`TextAutoSize.StepBased`)을 사용하고, 세로쓰기는 `VerticalTranslation`에 위임합니다.
+ * 계산된 `LiveLabel` 목록을 전체 화면 오버레이 위에 선택 영역 오프셋(`regionLeft`, `regionTop`)을 더해 배치합니다.
+ * 가로쓰기는 자동 줄바꿈(`maxLines = 4`)과 최소 `6sp` 자동 크기 조절(`TextAutoSize.StepBased`)을 사용하여
+ * 인접 라벨과 겹치지 않으면서도 글자가 잘리지 않게 표시하며, 세로쓰기는 `VerticalTranslation`에 위임합니다.
  */
 @Composable
-internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
+internal fun LiveTranslationOverlay(
+    labels: List<LiveLabel>,
+    regionLeft: Int = 0,
+    regionTop: Int = 0
+) {
     val density = LocalDensity.current
+    val appFont = remember { FontFamily(Font(R.font.pretendard_medium)) }
     Box(Modifier.fillMaxSize(), contentAlignment = AbsoluteAlignment.TopLeft) {
         for (label in labels) {
             val bounds = label.bounds
             val backdrop = remember(label.backdrop) { label.backdrop.asImageBitmap() }
             Box(
-                Modifier.absoluteOffset { IntOffset(bounds.left, bounds.top) }
+                Modifier.absoluteOffset { IntOffset(regionLeft + bounds.left, regionTop + bounds.top) }
                     .size(with(density) { bounds.width().toDp() }, with(density) { bounds.height().toDp() })
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
                 Image(backdrop, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                if (label.vertical) {
-                    VerticalTranslation(label)
-                } else {
-                    val minFontSp = 10f
-                    val fontLimit = with(density) {
-                        (min(label.fontHeightPx, bounds.height()) * 0.85f).toSp().value
-                            .coerceAtLeast(minFontSp).sp
+                if (label.text.isNotEmpty()) {
+                    val innerPadDp = with(density) { (label.blurPaddingPx / 2).coerceAtLeast(2).toDp() }
+                    if (label.vertical) {
+                        VerticalTranslation(label)
+                    } else {
+                        val minFontSp = 5.5f
+                        // 웹툰 번역은 최대 10sp로 제한하고, 일반 번역은 인식된 원문 글자 크기 그대로 사용합니다.
+                        val fontLimit = with(density) {
+                            val rawSp = (min(label.fontHeightPx, bounds.height()) * 0.85f).toSp().value
+                            val cappedSp = label.maxFontSp?.let { cap -> min(rawSp, cap) } ?: rawSp
+                            max(minFontSp, cappedSp).sp
+                        }
+                        BasicText(
+                            text = label.text,
+                            modifier = Modifier.padding(horizontal = innerPadDp, vertical = 1.dp),
+                            style = TextStyle(
+                                color = Color(label.ink),
+                                fontFamily = appFont,
+                                textAlign = TextAlign.Center,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                lineHeightStyle = LineHeightStyle(
+                                    alignment = LineHeightStyle.Alignment.Center,
+                                    trim = LineHeightStyle.Trim.Both
+                                ),
+                                shadow = Shadow(
+                                    color = if (PixelColor.luminance(label.ink) > 0.5f) Color.Black.copy(alpha = 0.4f)
+                                    else Color.White.copy(alpha = 0.35f),
+                                    blurRadius = 2f
+                                )
+                            ),
+                            autoSize = TextAutoSize.StepBased(minFontSp.sp, fontLimit, 0.25.sp),
+                            maxLines = 8,
+                            softWrap = true,
+                            overflow = TextOverflow.Clip
+                        )
                     }
-                    BasicText(
-                        text = label.text,
-                        style = TextStyle(
-                            color = Color(label.ink),
-                            textAlign = TextAlign.Center,
-                            shadow = Shadow(
-                                color = if (PixelColor.luminance(label.ink) > 0.5f) Color.Black.copy(alpha = 0.4f)
-                                else Color.White.copy(alpha = 0.35f),
-                                blurRadius = 2f
-                            )
-                        ),
-                        autoSize = TextAutoSize.StepBased(minFontSp.sp, fontLimit, 0.25.sp),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -270,7 +444,7 @@ internal fun LiveTranslationOverlay(labels: List<LiveLabel>) {
 
 /**
  * 한국어 번역문을 한글 문자 단위(`BreakIterator`)로 분리해 위에서 아래로 세로쓰기 렌더링하는 컴포저블.
- * 가독성을 위해 글자 크기는 최소 `10sp` 이상으로 유지합니다.
+ * 인접 줄과 겹치지 않으면서 가독성을 유지하도록 글자 크기를 최소 `6sp` 이상으로 자동 축소합니다.
  */
 @Composable
 private fun VerticalTranslation(label: LiveLabel) {
@@ -287,7 +461,14 @@ private fun VerticalTranslation(label: LiveLabel) {
             }
         }
     }
-    val paint = remember(label.ink) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color = label.ink } }
+    val context = LocalContext.current
+    val appTypeface = remember(context) { ResourcesCompat.getFont(context, R.font.pretendard_medium) }
+    val paint = remember(label.ink, appTypeface) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = label.ink
+            if (appTypeface != null) typeface = appTypeface
+        }
+    }
     val inkBounds = remember { Rect() }
     Canvas(Modifier.fillMaxSize().semantics { contentDescription = label.text }) {
         if (glyphs.isEmpty()) return@Canvas
@@ -302,8 +483,9 @@ private fun VerticalTranslation(label: LiveLabel) {
             widest = max(widest, inkBounds.width().toFloat())
             tallest = max(tallest, inkBounds.height().toFloat())
         }
-        paint.textSize = (paint.textSize * minOf(0.85f, size.width * 0.85f / widest, rowHeight * 0.85f / tallest))
-            .coerceAtLeast(10.sp.toPx())
+        val fittedPx = (paint.textSize * minOf(0.85f, size.width * 0.85f / widest, rowHeight * 0.85f / tallest))
+        val cappedPx = label.maxFontSp?.let { cap -> min(fittedPx, cap.sp.toPx()) } ?: fittedPx
+        paint.textSize = cappedPx.coerceAtLeast(5.5f.sp.toPx())
 
         var top = 0f
         for (glyph in glyphs) {

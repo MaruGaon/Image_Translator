@@ -130,12 +130,17 @@ class LiveTranslationOverlayTest {
             RecognizedLine("一", Rect(150, 20, 170, 100), "ja", vertical = false),
             korean = "하나"
         )
+        val englishTallBalloon = TranslatedLine(
+            RecognizedLine("I don't think so", Rect(220, 20, 260, 200), "en", vertical = false),
+            korean = "그렇지 않다고 생각해"
+        )
 
-        val labels = buildLiveLabels(frame, listOf(multiCharTall, singleCharTall), densityDpi = 160)
+        val labels = buildLiveLabels(frame, listOf(multiCharTall, singleCharTall, englishTallBalloon), densityDpi = 160)
 
-        assertEquals(2, labels.size)
+        assertEquals(3, labels.size)
         assertTrue(labels.first { it.text == "세로쓰기" }.vertical)
         assertFalse(labels.first { it.text == "하나" }.vertical)
+        assertFalse(labels.first { it.text == "그렇지 않다고 생각해" }.vertical)
         frame.recycle()
     }
 
@@ -171,6 +176,73 @@ class LiveTranslationOverlayTest {
         val label = buildLiveLabels(frame, listOf(line), densityDpi = 160).single()
 
         assertEquals(Color.RED, label.ink)
+        frame.recycle()
+    }
+
+    @Test
+    fun buildLiveLabels_limitsOverflowAndPreservesSourceLineHeightWithBlurPadding() {
+        val frame = solidFrame(width = 160, height = 120, color = Color.WHITE)
+        val line = TranslatedLine(
+            RecognizedLine("Multi\nLine", Rect(20, 20, 140, 100), "en", lineHeightPx = 18),
+            korean = "원문 크기 유지 테스트 문장"
+        )
+
+        val labels = buildLiveLabels(
+            frame = frame,
+            translated = listOf(line),
+            densityDpi = 160,
+            allowOverflowLeft = 40,
+            allowOverflowTop = 40,
+            allowOverflowRight = 40,
+            allowOverflowBottom = 40
+        )
+
+        assertEquals(1, labels.size)
+        val label = labels[0]
+        // 블러 패치는 원문보다 넓게 덮되 프레임 경계 18dp를 넘게 벗어나지 않음
+        assertTrue(label.bounds.width() > 120)
+        assertTrue(label.bounds.left >= -18)
+        assertTrue(label.bounds.right <= frame.width + 18)
+        // 합쳐진 전체 높이(80px)가 아닌 인식된 1줄 높이(18px)를 기준으로 폰트 크기 결정
+        assertEquals(18, label.fontHeightPx)
+        frame.recycle()
+    }
+
+    @Test
+    fun buildLiveLabels_appliesSolidWhiteAndBlackBackgroundStyles() {
+        val frame = solidFrame(width = 300, height = 200, color = Color.GRAY)
+        val line = TranslatedLine(RecognizedLine("Hello", Rect(20, 40, 200, 90), "en"), korean = "안녕")
+
+        val whiteLabel = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, backgroundStyle = OverlayBackgroundStyle.WHITE
+        ).single()
+        val blackLabel = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, backgroundStyle = OverlayBackgroundStyle.BLACK
+        ).single()
+
+        assertEquals(Color.BLACK, whiteLabel.ink)
+        assertEquals(Color.WHITE, whiteLabel.backdrop.getPixel(0, 0))
+
+        assertEquals(Color.WHITE, blackLabel.ink)
+        assertEquals(Color.BLACK, blackLabel.backdrop.getPixel(0, 0))
+        frame.recycle()
+    }
+
+    @Test
+    fun buildLiveLabels_setsMaxFontSpForWebtoonAndUncappedForGeneral() {
+        val frame = solidFrame(width = 300, height = 200, color = Color.WHITE)
+        val line = TranslatedLine(RecognizedLine("Big Title", Rect(20, 40, 260, 120), "en", lineHeightPx = 60), korean = "큰 제목")
+
+        val webtoonLabel = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, contentStyle = TranslationContentStyle.WEBTOON
+        ).single()
+        val generalLabel = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, contentStyle = TranslationContentStyle.GENERAL
+        ).single()
+
+        assertEquals(10f, webtoonLabel.maxFontSp)
+        assertEquals(null, generalLabel.maxFontSp)
+        assertEquals(60, generalLabel.fontHeightPx)
         frame.recycle()
     }
 }
