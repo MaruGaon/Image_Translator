@@ -36,7 +36,9 @@ internal class LiveTranslationSession(
     /** 현재 설정된 번역 배경 스타일을 조회하는 공급자. */
     private val backgroundStyleProvider: () -> OverlayBackgroundStyle = { OverlayBackgroundStyle.BLUR },
     /** 현재 설정된 콘텐츠 번역 스타일(웹툰/일반)을 조회하는 공급자. */
-    private val contentStyleProvider: () -> TranslationContentStyle = { TranslationContentStyle.WEBTOON }
+    private val contentStyleProvider: () -> TranslationContentStyle = { TranslationContentStyle.WEBTOON },
+    /** 현재 설정된 말풍선 인식 범위 모드를 조회하는 공급자. */
+    private val bubbleRangeModeProvider: () -> BubbleRangeMode = { BubbleRangeMode.NORMAL }
 ) {
     /** 세션이 활성 실행 중인지 여부. */
     private var running = false
@@ -174,7 +176,7 @@ internal class LiveTranslationSession(
         }
 
         if (translator.isPcImageMode) {
-            recognizer.recognize(bitmap) { recognized ->
+            recognizer.recognize(bitmap, bubbleRangeModeProvider()) { recognized ->
                 if (!running || !checkGeometry()) {
                     bitmap.recycle()
                     return@recognize
@@ -214,7 +216,7 @@ internal class LiveTranslationSession(
             return
         }
 
-        recognizer.recognize(bitmap) { recognized ->
+        recognizer.recognize(bitmap, bubbleRangeModeProvider()) { recognized ->
             if (!running || !checkGeometry()) {
                 bitmap.recycle()
                 return@recognize
@@ -327,7 +329,8 @@ internal class LiveTranslationSession(
                 allowOverflowRight = (screen.width - region.right).coerceAtLeast(0),
                 allowOverflowBottom = (screen.height - region.bottom).coerceAtLeast(0),
                 backgroundStyle = backgroundStyleProvider(),
-                contentStyle = contentStyleProvider()
+                contentStyle = contentStyleProvider(),
+                bubbleRangeMode = bubbleRangeModeProvider()
             )
         } else {
             emptyList()

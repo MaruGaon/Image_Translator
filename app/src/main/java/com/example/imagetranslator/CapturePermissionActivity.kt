@@ -154,6 +154,7 @@ class CapturePermissionActivity : ComponentActivity() {
                     val mode by bridge.mode.collectAsState()
                     val bgStyle by bridge.backgroundStyle.collectAsState()
                     val contentStyle by bridge.contentStyle.collectAsState()
+                    val bubbleRangeMode by bridge.bubbleRangeMode.collectAsState()
                     val bridgeStatus by bridge.status.collectAsState()
                     val serviceRunning by CaptureOverlayService.runningState.collectAsState()
 
@@ -164,6 +165,7 @@ class CapturePermissionActivity : ComponentActivity() {
                         mode = mode,
                         backgroundStyle = bgStyle,
                         contentStyle = contentStyle,
+                        bubbleRangeMode = bubbleRangeMode,
                         bridgeStatus = bridgeStatus,
                         serviceRunning = serviceRunning,
                         pairedDevices = pairedDevices,
@@ -172,6 +174,7 @@ class CapturePermissionActivity : ComponentActivity() {
                         onSelectMode = bridge::setMode,
                         onSelectBackgroundStyle = bridge::setBackgroundStyle,
                         onSelectContentStyle = bridge::setContentStyle,
+                        onSelectBubbleRangeMode = bridge::setBubbleRangeMode,
                         onConnectPcClick = ::prepareBluetoothConnection,
                         onQuickReconnectClick = ::quickReconnectSavedPc,
                         onDisconnectPcClick = bridge::disconnect,
@@ -316,6 +319,7 @@ private fun MainAppContent(
     mode: TranslationMode,
     backgroundStyle: OverlayBackgroundStyle,
     contentStyle: TranslationContentStyle,
+    bubbleRangeMode: BubbleRangeMode,
     bridgeStatus: BridgeStatus,
     serviceRunning: Boolean,
     pairedDevices: List<BluetoothDevice>?,
@@ -324,6 +328,7 @@ private fun MainAppContent(
     onSelectMode: (TranslationMode) -> Unit,
     onSelectBackgroundStyle: (OverlayBackgroundStyle) -> Unit,
     onSelectContentStyle: (TranslationContentStyle) -> Unit,
+    onSelectBubbleRangeMode: (BubbleRangeMode) -> Unit,
     onConnectPcClick: () -> Unit,
     onQuickReconnectClick: () -> Unit,
     onDisconnectPcClick: () -> Unit,
@@ -348,11 +353,13 @@ private fun MainAppContent(
                 mode = mode,
                 backgroundStyle = backgroundStyle,
                 contentStyle = contentStyle,
+                bubbleRangeMode = bubbleRangeMode,
                 bridgeStatus = bridgeStatus,
                 serviceRunning = serviceRunning,
                 onSelectMode = onSelectMode,
                 onSelectBackgroundStyle = onSelectBackgroundStyle,
                 onSelectContentStyle = onSelectContentStyle,
+                onSelectBubbleRangeMode = onSelectBubbleRangeMode,
                 onConnectPcClick = onConnectPcClick,
                 onQuickReconnectClick = onQuickReconnectClick,
                 onDisconnectPcClick = onDisconnectPcClick,
@@ -436,11 +443,13 @@ private fun HomeScreen(
     mode: TranslationMode,
     backgroundStyle: OverlayBackgroundStyle,
     contentStyle: TranslationContentStyle,
+    bubbleRangeMode: BubbleRangeMode,
     bridgeStatus: BridgeStatus,
     serviceRunning: Boolean,
     onSelectMode: (TranslationMode) -> Unit,
     onSelectBackgroundStyle: (OverlayBackgroundStyle) -> Unit,
     onSelectContentStyle: (TranslationContentStyle) -> Unit,
+    onSelectBubbleRangeMode: (BubbleRangeMode) -> Unit,
     onConnectPcClick: () -> Unit,
     onQuickReconnectClick: () -> Unit,
     onDisconnectPcClick: () -> Unit,
@@ -585,6 +594,46 @@ private fun HomeScreen(
                                 accentBlue = accentBlue,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onSelectContentStyle(TranslationContentStyle.GENERAL) }
+                            )
+                        }
+                    }
+                }
+
+                // 2-2. 말풍선 인식 범위 선택 카드
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("말풍선 인식 범위", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StyleChip(
+                                title = "좁게 (글자)",
+                                selected = bubbleRangeMode == BubbleRangeMode.COMPACT,
+                                accentBlue = accentBlue,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onSelectBubbleRangeMode(BubbleRangeMode.COMPACT) }
+                            )
+                            StyleChip(
+                                title = "보통 (추천)",
+                                selected = bubbleRangeMode == BubbleRangeMode.NORMAL,
+                                accentBlue = accentBlue,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onSelectBubbleRangeMode(BubbleRangeMode.NORMAL) }
+                            )
+                            StyleChip(
+                                title = "넓게 (전체)",
+                                selected = bubbleRangeMode == BubbleRangeMode.WIDE,
+                                accentBlue = accentBlue,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onSelectBubbleRangeMode(BubbleRangeMode.WIDE) }
                             )
                         }
                     }

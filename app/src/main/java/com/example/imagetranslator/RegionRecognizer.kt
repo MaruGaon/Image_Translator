@@ -49,8 +49,12 @@ internal class RegionRecognizer @Inject constructor() {
      * 고배율 OCR을 실행한 뒤 말풍선 당 1개의 문장으로 통합해 `onResult`로 전달합니다.
      * 말풍선이 없거나 말풍선 내부에서 텍스트가 나오지 않으면 전체 영역 OCR로 안전하게 폴백합니다.
      */
-    fun recognize(bitmap: Bitmap, onResult: (List<RecognizedLine>?) -> Unit) {
-        val balloons = BubbleDetector.detectBalloons(bitmap).take(8)
+    fun recognize(
+        bitmap: Bitmap,
+        rangeMode: BubbleRangeMode = BubbleRangeMode.NORMAL,
+        onResult: (List<RecognizedLine>?) -> Unit
+    ) {
+        val balloons = BubbleDetector.detectBalloons(bitmap, rangeMode).take(8)
         if (balloons.isEmpty()) {
             recognizeRegion(bitmap) { lines ->
                 onResult(lines?.let { mergeSameBalloonLines(bitmap, it) })
@@ -66,7 +70,7 @@ internal class RegionRecognizer @Inject constructor() {
 
         fun tryFinish() {
             if (remaining > 0 || !fullImageDone) return
-            finishBalloonRecognition(bitmap, balloons, perBalloonResults, fullImageLines, anySucceeded, onResult)
+            finishBalloonRecognition(bitmap, balloons, rangeMode, perBalloonResults, fullImageLines, anySucceeded, onResult)
         }
 
         // 탐지되지 않은 말풍선(열린 테두리/배경 연결 등)이나 말풍선 밖 대사를 놓치지 않도록 전체 화면 OCR도 병렬 실행합니다.
@@ -104,6 +108,7 @@ internal class RegionRecognizer @Inject constructor() {
     private fun finishBalloonRecognition(
         originalBitmap: Bitmap,
         balloons: List<Rect>,
+        rangeMode: BubbleRangeMode,
         perBalloonResults: Array<List<RecognizedLine>?>,
         fullImageLines: List<RecognizedLine>?,
         anySucceeded: Boolean,
@@ -116,7 +121,7 @@ internal class RegionRecognizer @Inject constructor() {
         val combinedBalloons = mutableListOf<RecognizedLine>()
         val coveredBalloons = mutableListOf<Rect>()
         balloons.indices.forEach { i ->
-            val combined = combineBalloonLines(balloons[i], perBalloonResults[i].orEmpty())
+            val combined = combineBalloonLines(balloons[i], perBalloonResults[i].orEmpty(), rangeMode)
             if (combined != null) {
                 combinedBalloons.add(combined)
                 coveredBalloons.add(balloons[i])
@@ -207,7 +212,11 @@ internal class RegionRecognizer @Inject constructor() {
     }
 
     /** 단일 말풍선(`bubble`) 내부에서 인식된 줄들을 읽기 순서대로 하나의 문장으로 통합합니다. */
-    private fun combineBalloonLines(bubble: Rect, lines: List<RecognizedLine>): RecognizedLine? {
+    private fun combineBalloonLines(
+        bubble: Rect,
+        lines: List<RecognizedLine>,
+        rangeMode: BubbleRangeMode
+    ): RecognizedLine? {
         val translatable = lines.filter {
             it.text.any(Char::isLetter) && it.languageTag != OcrScript.KOREAN.languageTag
         }
@@ -239,7 +248,12 @@ internal class RegionRecognizer @Inject constructor() {
         } else {
             val textArea = textUnion.width().toLong() * textUnion.height()
             val bubbleArea = bubble.width().toLong() * bubble.height()
-            if (bubbleArea <= textArea * 3L) Rect(bubble) else Rect(textUnion)
+            val maxRatio = when (rangeMode) {
+                BubbleRangeMode.COMPACT -> 1.5
+                BubbleRangeMode.NORMAL -> 2.4
+                BubbleRangeMode.WIDE -> 3.5
+            }
+            if (bubbleArea <= textArea * maxRatio) Rect(bubble) else Rect(textUnion)
         }
         return RecognizedLine(
             text = joinedText,

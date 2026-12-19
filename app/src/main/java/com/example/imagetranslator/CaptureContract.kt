@@ -58,6 +58,16 @@ enum class TranslationContentStyle {
     GENERAL
 }
 
+/** 말풍선 탐지 및 번역 영역 여백 크기 설정. */
+enum class BubbleRangeMode {
+    /** 좁게: 실제 글자 영역 중심으로 최소 여백만 덮기. */
+    COMPACT,
+    /** 보통: 말풍선 크기에 맞춰 적절한 여백으로 덮기. */
+    NORMAL,
+    /** 넓게: 큰 말풍선 전체와 넓은 여백까지 포함해 덮기. */
+    WIDE
+}
+
 /**
  * 오버레이 UI에서 사용자 조작을 서비스(`CaptureOverlayService`)로 전달하는 이벤트(Intent) 모델.
  */

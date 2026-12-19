@@ -95,13 +95,19 @@ internal fun buildLiveLabels(
     allowOverflowRight: Int = 0,
     allowOverflowBottom: Int = 0,
     backgroundStyle: OverlayBackgroundStyle = OverlayBackgroundStyle.BLUR,
-    contentStyle: TranslationContentStyle = TranslationContentStyle.WEBTOON
+    contentStyle: TranslationContentStyle = TranslationContentStyle.WEBTOON,
+    bubbleRangeMode: BubbleRangeMode = BubbleRangeMode.NORMAL
 ): List<LiveLabel> {
     val scale = densityDpi / 160f
     val minHeightPx = (16f * scale).roundToInt().coerceAtLeast(1)
     val labelGapPx = (2f * scale).roundToInt().coerceAtLeast(1)
-    // 번역문이 길어 여러 줄이 필요할 때 글자가 잘리지 않도록 최대 18dp까지 여유를 허용합니다.
-    val overflowLimitPx = (18f * scale).roundToInt()
+    // 말풍선 인식 범위 모드에 따라 여유 확장 한계를 조절합니다.
+    val overflowDp = when (bubbleRangeMode) {
+        BubbleRangeMode.COMPACT -> 6f
+        BubbleRangeMode.NORMAL -> 12f
+        BubbleRangeMode.WIDE -> 18f
+    }
+    val overflowLimitPx = (overflowDp * scale).roundToInt()
     val minX = -min(allowOverflowLeft.coerceAtLeast(0), overflowLimitPx)
     val minY = -min(allowOverflowTop.coerceAtLeast(0), overflowLimitPx)
     val maxX = frame.width + min(allowOverflowRight.coerceAtLeast(0), overflowLimitPx)
@@ -112,11 +118,13 @@ internal fun buildLiveLabels(
         val bounds = Rect(line.source.bounds ?: return@mapNotNull null)
         if (!bounds.intersect(0, 0, frame.width, frame.height)) return@mapNotNull null
 
-        // 세로쓰기는 일본어/중국어에 한해서만 적용 (영어 등 가로쓰기 언어의 세로 긴 말풍선 오인 방지)
+        // 한국어 출력은 일본어/중국어이면서 가로보다 세로가 월등히 긴(3배 이상) 좁은 열일 때만 세로쓰기 적용,
+        // 그 외 말풍선·문장은 가독성을 위해 가로쓰기로 출력합니다.
         val isVerticalScript = line.source.languageTag == OcrScript.JAPANESE.languageTag ||
             line.source.languageTag == OcrScript.CHINESE.languageTag
-        val vertical = isVerticalScript && (line.source.vertical ||
-            (bounds.height() > bounds.width() * 1.8f && line.source.text.length > 1))
+        val vertical = isVerticalScript && line.source.text.length > 1 &&
+            (bounds.height() > bounds.width() * 3.0f ||
+                (line.source.vertical && bounds.height() >= bounds.width() * 2.5f))
         val sourceFontHeight = line.source.lineHeightPx.takeIf { it > 0 }
             ?: if (vertical) bounds.width() else bounds.height()
         LabelRegion(bounds, bounds, text, vertical, sourceFontHeight)
@@ -133,10 +141,15 @@ internal fun buildLiveLabels(
     for ((index, region) in regions.withIndex()) {
         val bounds = region.bounds
         val fontHeight = region.sourceFontHeightPx.coerceAtLeast(1)
-        // 원문 글자 획 끝까지 완전히 덮도록 블러 패치 여백을 넉넉히(최소 8dp ~ 최대 16dp) 잡습니다.
-        val minBlurPad = (8f * scale).roundToInt().coerceAtLeast(6)
-        val maxBlurPad = (16f * scale).roundToInt().coerceAtLeast(minBlurPad)
-        val padding = (fontHeight / 3).coerceIn(minBlurPad, maxBlurPad)
+        // 말풍선 인식 범위 모드에 맞춰 원문 덮기 여백을 조절합니다.
+        val (minPadDp, maxPadDp, divisor) = when (bubbleRangeMode) {
+            BubbleRangeMode.COMPACT -> Triple(3f, 7f, 6)
+            BubbleRangeMode.NORMAL -> Triple(6f, 11f, 4)
+            BubbleRangeMode.WIDE -> Triple(8f, 16f, 3)
+        }
+        val minBlurPad = (minPadDp * scale).roundToInt().coerceAtLeast(3)
+        val maxBlurPad = (maxPadDp * scale).roundToInt().coerceAtLeast(minBlurPad)
+        val padding = (fontHeight / divisor).coerceIn(minBlurPad, maxBlurPad)
         val sidePadding = if (region.vertical) min(padding, (6f * scale).roundToInt().coerceAtLeast(4)) else padding
         val padded = Rect(bounds).apply {
             inset(-sidePadding, -padding)

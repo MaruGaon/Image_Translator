@@ -199,7 +199,8 @@ class CaptureOverlayService : Service() {
             },
             onScreenChanged = ::screenChanged,
             backgroundStyleProvider = { bridge.backgroundStyle.value },
-            contentStyleProvider = { bridge.contentStyle.value }
+            contentStyleProvider = { bridge.contentStyle.value },
+            bubbleRangeModeProvider = { bridge.bubbleRangeMode.value }
         ).also { it.start() }
     }
 

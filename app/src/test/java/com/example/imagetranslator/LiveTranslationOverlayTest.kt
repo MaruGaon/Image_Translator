@@ -134,13 +134,22 @@ class LiveTranslationOverlayTest {
             RecognizedLine("I don't think so", Rect(220, 20, 260, 200), "en", vertical = false),
             korean = "그렇지 않다고 생각해"
         )
+        val chineseModeratelyTall = TranslatedLine(
+            RecognizedLine("这是什么", Rect(280, 20, 340, 150), "zh", vertical = false),
+            korean = "이게 뭐야"
+        )
 
-        val labels = buildLiveLabels(frame, listOf(multiCharTall, singleCharTall, englishTallBalloon), densityDpi = 160)
+        val labels = buildLiveLabels(
+            frame,
+            listOf(multiCharTall, singleCharTall, englishTallBalloon, chineseModeratelyTall),
+            densityDpi = 160
+        )
 
-        assertEquals(3, labels.size)
+        assertEquals(4, labels.size)
         assertTrue(labels.first { it.text == "세로쓰기" }.vertical)
         assertFalse(labels.first { it.text == "하나" }.vertical)
         assertFalse(labels.first { it.text == "그렇지 않다고 생각해" }.vertical)
+        assertFalse(labels.first { it.text == "이게 뭐야" }.vertical)
         frame.recycle()
     }
 
@@ -243,6 +252,23 @@ class LiveTranslationOverlayTest {
         assertEquals(10f, webtoonLabel.maxFontSp)
         assertEquals(null, generalLabel.maxFontSp)
         assertEquals(60, generalLabel.fontHeightPx)
+        frame.recycle()
+    }
+
+    @Test
+    fun buildLiveLabels_scalesPaddingWithBubbleRangeMode() {
+        val frame = solidFrame(width = 400, height = 300, color = Color.WHITE)
+        val line = TranslatedLine(RecognizedLine("Test", Rect(80, 100, 220, 136), "en", lineHeightPx = 36), korean = "테스트")
+
+        val compact = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, bubbleRangeMode = BubbleRangeMode.COMPACT
+        ).single()
+        val wide = buildLiveLabels(
+            frame, listOf(line), densityDpi = 160, bubbleRangeMode = BubbleRangeMode.WIDE
+        ).single()
+
+        assertTrue(compact.blurPaddingPx < wide.blurPaddingPx)
+        assertTrue(compact.bounds.width() < wide.bounds.width())
         frame.recycle()
     }
 }

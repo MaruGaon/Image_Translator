@@ -23,6 +23,7 @@
     - `웹툰(만화) · 최대 10` (`WEBTOON`): 번역 글자 크기를 최대 `10sp`로 제한해 말풍선 이탈 방지
     - `일반 · 원문 크기` (`GENERAL`): 크기 제한 없이 인식된 원문 줄 높이 비율에 맞춰 표시
   - **배경 스타일 (`OverlayBackgroundStyle`)**: `블러(원본 맞춤)` / `흰색 배경` / `검은색 배경`
+  - **말풍선 인식 범위 (`BubbleRangeMode`)**: `좁게 (글자)` / `보통 (추천)` / `넓게 (전체)`로 말풍선 탐지 면적 비율·문단 결합 기준·오버레이 여백 조절
   - 앱 내장 폰트 `res/font/pretendard_medium.otf` 적용 및 영어·가로쓰기 언어 세로쓰기 오인 방지
 - **PC Bluetooth 원클릭 재연결**
   - 최초 1회 32자리 일회용 코드(`SecureChannel`, HKDF-SHA256 + AES-128-GCM) 인증 후에는 저장된 페어링 키로 코드 재입력 없이 바로 재연결합니다.
@@ -56,7 +57,7 @@ app/src/main/java/com/example/imagetranslator/
 ├── ImageTranslatorApp.kt         # @HiltAndroidApp 진입점
 ├── CapturePermissionActivity.kt  # 권한 요청, 번역/배경/콘텐츠 스타일 설정, PC Bluetooth 연결 UI
 ├── CaptureOverlayService.kt      # 포그라운드 서비스 및 전체 상태/세션 관리
-├── CaptureContract.kt            # CaptureState, CaptureIntent, OverlayBackgroundStyle, TranslationContentStyle
+├── CaptureContract.kt            # CaptureState, CaptureIntent, OverlayBackgroundStyle, TranslationContentStyle, BubbleRangeMode
 ├── CaptureOverlay.kt             # WindowManager 오버레이 뷰 관리
 ├── CaptureOverlayContent.kt      # Compose 기반 컨트롤 바, 영역 선택, 언어 팩 UI
 ├── SelectedRegionCapture.kt      # 선택 영역 화면 프레임 캡처
